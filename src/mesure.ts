@@ -29,6 +29,8 @@ export interface EtatMesure {
   signales: number[];
   /** Étapes de progression commencées par type et par jour relatif : { niveau: { '3': 5 } }. */
   etapes?: Record<string, Record<string, number>>;
+  /** Étapes commencées et pas encore finies (« type:id » → instant), pour la durée après un rechargement. */
+  enCours?: Record<string, number>;
   /** D'où vient le joueur (absent pour un joueur d'avant cette mesure). */
   acquisition?: Acquisition;
 }
@@ -64,6 +66,13 @@ export interface OptionsMesure {
   portail?: string;
   /** Appli Android, premier lancement : attendre l'Install Referrer (8 s au plus). Faux si le jeu ne le lit pas. */
   attendreReferrer?: boolean;
+  /** session : champ parties_hier (vrai par défaut). Faux pour garder les événements d'un jeu qui ne l'envoyait pas. */
+  partiesHier?: boolean;
+  /** etape : champ « <type>: id » (vrai par défaut). Faux si le jeu envoie l'identifiant lui-même, sous un autre nom. */
+  champEtape?: boolean;
+  /** Faux : rien ne part au collecteur (l'événement « orbite-mesure » reste émis sur window). Vrai par défaut, sauf
+   *  sur un build ouvert en local (localhost, 127.0.0.1) hors application : coupé, sauf si VITE_MESURE_URL est donnée. */
+  active?: boolean;
   /** Ancienne clé de refus (« oui » = mesure coupée), reprise une fois dans cleEnvoi puis effacée (Tonnelle : <jeu>.mesureCoupee). */
   ancienneCleCoupee?: string;
 }
@@ -101,7 +110,7 @@ export class Mesure {
       if (!etapes[type] && ancien && typeof ancien === 'object') etapes[type] = ancien as Record<string, number>;
     }
     this.etat = e && typeof e.premier === 'number' && Array.isArray(e.jours)
-      ? { premier: e.premier, jours: e.jours, parties: e.parties ?? {}, etapes, signales: e.signales ?? [], ...(e.acquisition ? { acquisition: e.acquisition } : {}) }
+      ? { premier: e.premier, jours: e.jours, parties: e.parties ?? {}, etapes, signales: e.signales ?? [], ...(e.enCours ? { enCours: e.enCours } : {}), ...(e.acquisition ? { acquisition: e.acquisition } : {}) }
       // première ouverture : l'acquisition est calculée ici, une seule fois
       : { premier: j, jours: [], parties: {}, signales: [], acquisition: calculerAcquisition(this.lireContexte()) };
     // Premier lancement de l'appli Android : les événements attendent l'Install Referrer (attendreReferrer), pour
@@ -178,7 +187,11 @@ export class Mesure {
     try { this.envoyer(e); } catch { /* la mesure ne doit jamais casser le jeu */ }
   }
 
-  private sauver() { this.ls.set(this.cle, JSON.stringify(this.etat)); }
+  private sauver() {
+    // reprendre : l'ancien champ est aussi écrit, pour qu'un retour à l'ancienne version du jeu garde ses compteurs
+    const ancien = Object.fromEntries(Object.entries(this.o.reprendre ?? {}).map(([champ, type]) => [champ, this.etat.etapes?.[type] ?? {}]));
+    this.ls.set(this.cle, JSON.stringify({ ...ancien, ...this.etat }));
+  }
 
   private champsJeu(): Props {
     try { return this.o.champs?.() ?? {}; } catch { return {}; }
@@ -196,7 +209,8 @@ export class Mesure {
     const c = this.lireContexte();
     const acq = propsAcquisition(this.etat.acquisition);
     this.emettre('session', {
-      nouveau, premiere_du_jour, jours_actifs: this.etat.jours.length, parties_hier: this.etat.parties[String(j - 1)] ?? 0,
+      nouveau, premiere_du_jour, jours_actifs: this.etat.jours.length,
+      ...(this.o.partiesHier !== false ? { parties_hier: this.etat.parties[String(j - 1)] ?? 0 } : {}),
       ...Object.fromEntries(Object.entries(this.o.hier ?? {}).map(([type, champ]) => [champ, this.etat.etapes?.[type]?.[String(j - 1)] ?? 0])),
       ...acq, ...(c.langue ? { langue: c.langue } : {}), tactile: c.tactile, portail: portailDe(c), ...props,
     });
@@ -251,15 +265,28 @@ export class Mesure {
       const vieux = Object.keys(parJour).map(Number).sort((a, b) => a - b);
       for (const k of vieux.slice(0, Math.max(0, vieux.length - 60))) delete parJour[String(k)];
       this.debuts.set(cle, this.now());
-      this.emettre(`${type}_debut`, { [type]: id, [`${type}_du_jour`]: parJour[j], ...donnees });
+      // gardé aussi dans l'état (20 au plus) : une étape reprise après un rechargement a encore sa durée
+      const enCours = { ...(this.etat.enCours ?? {}), [cle]: this.now() };
+      const cles = Object.keys(enCours).sort((a, b) => enCours[a]! - enCours[b]!);
+      for (const k of cles.slice(0, Math.max(0, cles.length - 20))) delete enCours[k];
+      this.etat.enCours = enCours;
+      this.emettre(`${type}_debut`, { ...this.idEtape(type, id), [`${type}_du_jour`]: parJour[j], ...donnees });
       this.sauver();
       return;
     }
-    const debut = this.debuts.get(cle);
+    const ici = this.debuts.get(cle);
+    const garde = this.etat.enCours?.[cle];
     this.debuts.delete(cle);
-    const duree = debut !== undefined ? { [this.o.dureeAuto ?? 'duree_s']: Math.round((this.now() - debut) / 1000) } : {};
-    this.emettre(`${type}_${etat}`, { [type]: id, [`${type}_du_jour`]: parJour[j] ?? 1, ...duree, ...donnees });
+    if (garde !== undefined) { delete this.etat.enCours![cle]; this.sauver(); }
+    const debut = ici ?? garde;
+    // commencée dans une session précédente : durée depuis ce début (jeu fermé compris), signalée par reprise
+    const duree = debut !== undefined
+      ? { [this.o.dureeAuto ?? 'duree_s']: Math.max(0, Math.round((this.now() - debut) / 1000)), ...(ici === undefined ? { reprise: true } : {}) }
+      : {};
+    this.emettre(`${type}_${etat}`, { ...this.idEtape(type, id), [`${type}_du_jour`]: parJour[j] ?? 1, ...duree, ...donnees });
   }
+
+  private idEtape(type: string, id: string | number): Props { return this.o.champEtape === false ? {} : { [type]: id }; }
 
   /** Étapes d'un type commencées un jour relatif (aujourd'hui par défaut). */
   etapesDuJour(type: string, j = this.jour()) { return this.etat.etapes?.[type]?.[String(j)] ?? 0; }
@@ -347,7 +374,7 @@ export interface Envoi {
  * Envoi au collecteur : CustomEvent « orbite-mesure » sur window, puis sendBeacon vers COLLECTE dans les builds (site et
  * app Android), ou vers VITE_MESURE_URL si elle est donnée ; jamais si le joueur a coupé la mesure.
  */
-export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee'>): Envoi {
+export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee' | 'active'>): Envoi {
   const ls = o.stockage ?? store;
   const CLE_ENVOI = o.cleEnvoi ?? `${o.jeu}.mesureEnvoi`;
   if (o.ancienneCleCoupee) {
@@ -367,8 +394,9 @@ export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | '
       if (typeof window === 'undefined') return;
       window.dispatchEvent(new CustomEvent('orbite-mesure', { detail: e }));
       const env = o.env ?? META() ?? {};
-      const url = (env.VITE_MESURE_URL as string | undefined) ?? (env.PROD ? COLLECTE : undefined);
-      if (actif && url && typeof navigator !== 'undefined' && navigator.sendBeacon) {
+      const donnee = env.VITE_MESURE_URL as string | undefined;
+      const url = donnee ?? (env.PROD && o.active !== false && (o.active === true || !buildLocal()) ? COLLECTE : undefined);
+      if (o.active !== false && actif && url && typeof navigator !== 'undefined' && navigator.sendBeacon) {
         sessionTest ??= estSessionTest(pageNavigateur, ls);
         // aucun identifiant de joueur ni d'appareil : seulement le jeu, la plateforme et l'événement
         navigator.sendBeacon(url, JSON.stringify({ jeu: o.jeu, plateforme: plateformeEnvoi(), ...marquerTest(pourCollecte(e), sessionTest) }));
@@ -376,6 +404,12 @@ export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | '
       if (env.DEV) console.debug('[mesure]', e.nom, e.props);
     },
   };
+}
+
+/** Build ouvert en local (vite preview, serveur de test), hors application (dont l'origine est aussi localhost). */
+function buildLocal(): boolean {
+  if (capacitor()?.isNativePlatform?.() === true) return false;
+  try { return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/.test(String(globalThis.location?.hostname ?? '')); } catch { return false; }
 }
 
 type CapacitorGlobal = { isNativePlatform?: () => boolean; getPlatform?: () => string };

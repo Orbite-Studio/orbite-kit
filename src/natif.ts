@@ -2,14 +2,53 @@
 // notification locale, retour du rattachement au compte Orbite par App Link. Sur le web, tout est inerte.
 //
 // Le kit ne dépend d'aucun plugin : le jeu passe la fonction qui charge le sien (import dynamique), par exemple
-//   charger: () => import('@capacitor-community/in-app-review').then(m => m.InAppReview)
+//   charger: pluginDe(() => import('@capacitor-community/in-app-review'), 'InAppReview')
 // pour que le plugin ne soit chargé que dans l'application, et que les jeux sans application n'aient rien à installer.
+//
+// Piège : un plugin Capacitor est un proxy qui répond à toutes les propriétés, `then` compris. Une promesse qui se
+// résout avec lui (`import(…).then(m => m.InAppReview)`, `async () => registerPlugin(…)`) ne se résout jamais.
+// pluginDe et sansThen le neutralisent ; une fonction qui rend le plugin directement (sans promesse) marche aussi.
 import { estAndroid, estNatif } from './plateforme.js';
 import { store, type Stockage } from './stockage.js';
 import type { CompteOrbite, RetourV3 } from './compte-v3.js';
 
-type Chargeur<T> = () => Promise<T>;
-const memo = <T>(f: Chargeur<T>): Chargeur<T> => { let p: Promise<T> | null = null; return () => (p ??= f()); };
+/** Fonction qui charge un plugin : une promesse (import dynamique), ou le plugin lui-même. */
+export type Chargeur<T> = () => Promise<T> | T;
+
+/** Le même objet, sans `then` : une promesse peut se résoudre avec lui (plugin Capacitor, proxy « thenable »). */
+export function sansThen<T extends object>(p: T): T {
+  return new Proxy(p, {
+    get(t, k) {
+      if (k === 'then') return undefined;
+      const v = Reflect.get(t, k) as unknown;
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
+}
+
+/** Chargeur d'un plugin exporté par un module : pluginDe(() => import('@capawesome/capacitor-app-update'), 'AppUpdate'). */
+export function pluginDe<M, K extends keyof M>(importer: () => Promise<M>, nom: K): () => Promise<M[K]> {
+  return () => importer().then((m) => { const v = m[nom]; return (v && typeof v === 'object' ? sansThen(v as object) : v) as M[K]; });
+}
+
+/** Délai au-delà duquel un chargement est déclaré bloqué (plugin rendu dans une promesse sans sansThen). */
+const BLOQUE_MS = 10_000;
+
+/** Charge un plugin, qu'il soit rendu directement ou par une promesse ; erreur claire s'il ne vient jamais. */
+async function charge<T>(f: Chargeur<T>): Promise<T> {
+  const r = f();
+  if (!(r instanceof Promise)) return (r && typeof r === 'object' ? sansThen(r as object) : r) as T;
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([r, new Promise<never>((_, non) => {
+      t = setTimeout(() => non(new Error('orbite-kit/natif : le plugin ne se charge pas. Un plugin Capacitor rendu dans une promesse la bloque : utilisez pluginDe(…) ou sansThen(…).')), BLOQUE_MS);
+    })]);
+  } finally { clearTimeout(t); }
+}
+const memo = <T>(f: Chargeur<T>): (() => Promise<T>) => {
+  let p: Promise<T> | null = null;
+  return () => (p ??= charge(f).catch((e: unknown) => { p = null; if (typeof console !== 'undefined') console.warn(e); throw e; }));
+};
 
 // ———————————————————————————————————————————————————————————— avis
 
@@ -184,7 +223,7 @@ export async function ecouterRetourApp(o: OptionsRetourApp): Promise<() => void>
     if (r) o.surRetour(r);
   };
   try {
-    const app = await o.charger();
+    const app = await charge(o.charger);
     const h = await app.addListener('appUrlOpen', (d) => { void traiter(d.url); });
     await traiter((await app.getLaunchUrl?.().catch(() => undefined))?.url);
     return () => { void h.remove().catch(() => undefined); };
@@ -204,7 +243,7 @@ export interface PluginReferrer { lire(): Promise<{ referrer?: string }> }
 export async function lireInstallReferrer(o: { charger: Chargeur<PluginReferrer>; delaiMs?: number; disponible?: () => boolean }): Promise<string> {
   try {
     if (!(o.disponible ?? estAndroid)()) return '';
-    const p = await o.charger();
+    const p = await charge(o.charger);
     return await Promise.race([
       p.lire().then((r) => r.referrer ?? '').catch(() => ''),
       new Promise<string>((ok) => setTimeout(() => ok(''), o.delaiMs ?? 3500)),
@@ -339,7 +378,7 @@ function bandeau(texte: string, oui: string, non: string, calme: Calme): Promise
 }
 
 export interface OptionsMaj {
-  /** () => import('@capawesome/capacitor-app-update').then((m) => m.AppUpdate) */
+  /** pluginDe(() => import('@capawesome/capacitor-app-update'), 'AppUpdate') */
   charger: Chargeur<PluginMaj>;
   textes: TextesMaj;
   /** versionName du jeu, envoyé avec les événements maj_proposee et maj_acceptee. */
@@ -376,7 +415,7 @@ export function creerMiseAJour(o: OptionsMaj) {
       const calme: Calme = o.calme ?? (() => true);
       const mesurer: Mesurer = (nom, props) => { try { o.mesurer?.(nom, { ...props, version: o.version }); } catch { /* */ } };
       try {
-        const maj = await o.charger();
+        const maj = await charge(o.charger);
         const redemarrer = async () => {
           await attendreCalme(calme);
           if (await demander(o.textes.prete, o.textes.redemarrer, o.textes.plusTard, calme)) await maj.completeFlexibleUpdate();

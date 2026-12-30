@@ -18,6 +18,7 @@ distribution : [CONCEPTION.md](CONCEPTION.md) (validée le 30/12/2026).
 | `orbite-kit/mesure` | 0.3.0 | Mesure d'audience : sessions, retours J1–J30, acquisition (utm, Google Ads, Install Referrer), refus du joueur |
 | `orbite-kit/pub` | 0.3.0 | La brique pub (ex-`orbite-pub` 0.1.2) : Poki, CrazyGames, GameDistribution, H5, AdMob, règles du studio |
 | `orbite-kit/serveur` | 0.4.0 | **Côté serveur (Node 20+)** : vérification et confirmation des achats Google Play, réponse de `/api/achats/verifier`, CORS de l'application |
+| `orbite-kit/serveur/compte` | 0.6.0 | **Côté serveur** : liaison au compte Orbite gérée par le serveur du jeu (contrat v2) : code, droits, crédits, délier, jeton de lien, passage v3 |
 
 Aucune dépendance d'exécution. Aucun état gardé au niveau des modules : tout vit dans les objets créés par le jeu,
 et le stockage, `fetch` et `location` sont relus à chaque appel. Les tests d'un jeu peuvent donc les remplacer
@@ -112,6 +113,11 @@ Contrat côté site : « Sauvegardes » dans `site/deploy/README-licences.md`. L
 `/api/orbite/sauvegardes`, `/ecrire` et `/supprimer` (pour l'instant, voir `server/orbite.mjs` de Plume & Pixel ; ce
 sera le module `serveur`).
 
+**Un seul emplacement** (la partie de l'appareil, Teinte) : `emplacementUnique({ lire, ecrire, vide, adopter })`. Un
+appareil fraîchement relié passe alors par `adopter` (reprendre la partie en ligne ou y fusionner la sienne), même si
+sa partie locale existe déjà. Avec des `Emplacements` écrits à la main, mettre `adopterHorsSuivi: true` pour le même
+effet.
+
 ### plateforme, hasard, haptique, qualite
 
 ```ts
@@ -127,6 +133,9 @@ const fps = qualite.mesure(() => { qualite.retenirLent(niveau === 'riche' ? 'equ
 app.ticker.add((t) => fps.image(t.deltaMS));
 ```
 
+`melanger(r, liste)` mélange **la liste elle-même** (et la rend), comme `sort`. Pour garder l'original :
+`copieMelangee(r, liste)`, qui tire exactement la même suite.
+
 ### natif (application Android)
 
 Le kit ne dépend d'aucun plugin : le jeu passe la fonction qui charge le sien, pour qu'il ne soit chargé que dans
@@ -135,12 +144,12 @@ l'application.
 ```ts
 import { creerAvis, creerRappel, ecouterRetourApp } from 'orbite-kit/natif';
 
-export const avis = creerAvis({ charger: () => import('@capacitor-community/in-app-review').then((m) => m.InAppReview) });
-export const rappel = creerRappel({ charger: () => import('@capacitor/local-notifications').then((m) => m.LocalNotifications),
+export const avis = creerAvis({ charger: pluginDe(() => import('@capacitor-community/in-app-review'), 'InAppReview') });
+export const rappel = creerRappel({ charger: pluginDe(() => import('@capacitor/local-notifications'), 'LocalNotifications'),
   id: 4301, canal: 'defi-du-jour', nomCanal: 'Défi du jour', icone: 'ic_stat_tuileau' });
 
 // Compte Orbite v3 dans l'application : retour vers https://<site>/ (App Link, assetlinks.json sur le site du jeu)
-void ecouterRetourApp({ compte, charger: () => import('@capacitor/app').then((m) => m.App), surRetour: (r) => afficher(r) });
+void ecouterRetourApp({ compte, charger: pluginDe(() => import('@capacitor/app'), 'App'), surRetour: (r) => afficher(r) });
 ```
 
 `compte.terminerRetour(url)` accepte aussi directement l'adresse reçue par l'App Link.
@@ -152,7 +161,7 @@ réussite. Une fois par version, 30 jours entre deux demandes, après 3 sessions
 **Mises à jour dans l'application** (Google Play In-App Updates) :
 
 ```ts
-export const maj = creerMiseAJour({ charger: () => import('@capawesome/capacitor-app-update').then((m) => m.AppUpdate),
+export const maj = creerMiseAJour({ charger: pluginDe(() => import('@capawesome/capacitor-app-update'), 'AppUpdate'),
   textes: { dispo: t('maj.dispo'), installer: t('maj.installer'), plusTard: t('maj.plus_tard'), prete: t('maj.prete'), redemarrer: t('maj.redemarrer') },
   version: VERSION, mesurer: (n, p) => mesure.evenement(n, p), calme: () => !enPartie() });
 setTimeout(() => void maj.verifier(), 4000);
@@ -163,7 +172,7 @@ Bandeau discret hors partie ; écran bloquant de Google seulement pour une mise 
 **Install Referrer** (plugin natif `InstallReferrer` du jeu) :
 
 ```ts
-void mesure.attendreReferrer(() => lireInstallReferrer({ charger: async () => registerPlugin<PluginReferrer>('InstallReferrer') }));
+void mesure.attendreReferrer(() => lireInstallReferrer({ charger: () => registerPlugin<PluginReferrer>('InstallReferrer') }));
 ```
 
 ### achats
@@ -192,6 +201,10 @@ Mêmes clés de stockage qu'avant (`<prefixe>.achats`, `.livres`, `.verifies`) :
 `details` : `montant`, `devise`). `estModeTest(env, search, { parDefautEnDev: true })` : boutique simulée par
 défaut en développement (`?boutique=non` la coupe).
 
+**Serveur du jeu injoignable lors d'un achat** : par défaut « en-attente », accordé au lancement suivant une fois
+vérifié. `provisoireSiInjoignable: true` débloque tout de suite comme les anciennes copies : un définitif est provisoire
+(gardé, vérifié aux lancements suivants, retiré si le serveur le refuse) ; des pièces sont livrées sans vérification.
+
 ### mesure
 
 ```ts
@@ -217,6 +230,15 @@ Un jeu qui avait d'autres clés les donne : `cle`, `cleEnvoi`. Autres options :
 - `attendreReferrer: false` : au premier lancement Android, ne pas retenir les événements pour l'Install Referrer ;
 - `portail` : portail du build s'il ne vient pas de `VITE_PLATEFORME` (`__PORTAIL__`) ;
 - `brancherErreurs(mesure, version)` : événements `erreur` (cinq par session), à brancher avant les chargements.
+
+Options 0.6.0, toutes facultatives :
+- `partiesHier: false` : pas de `parties_hier` dans `session` ; `champEtape: false` : pas de `<type>: id` dans les
+  événements d'étape (le jeu envoie l'identifiant lui-même, sous son nom) ;
+- `active: false` : rien ne part au collecteur. Un build ouvert en local (localhost, 127.0.0.1, hors application) ne
+  l'envoie plus, sauf `active: true` ou `VITE_MESURE_URL` ;
+- une étape commencée avant un rechargement garde sa durée à la fin, avec `reprise: true` (jeu fermé compris) ;
+- avec `reprendre`, l'ancien champ (`grilles`, `niveaux`) est aussi écrit : un retour à l'ancienne version du jeu
+  retrouve ses compteurs du jour.
 
 ### pub
 
@@ -252,6 +274,27 @@ if (p === '/api/achats/verifier') {
 ```
 
 Sans dépendance : le JWT du compte de service est signé par WebCrypto. Rien n'est gardé, ni jeton ni acheteur.
+
+### serveur/compte (liaison gérée par le serveur du jeu)
+
+Pour les jeux dont le serveur détient le secret du site (Cogito, Frontière, Reelix, Interligne, Enluminure, Écluse,
+Tuileau, Mosaïste, Plume) :
+
+```js
+import { creerLiaison } from 'orbite-kit/serveur/compte';
+const orbite = creerLiaison({ jeu: 'enluminure', nom: 'Enluminure' });   // ORBITE_LICENCES_SECRET, ORBITE_LIEN_SECRET…
+
+// POST /api/orbite/lier {code, joueur} → { compte, email, lien } (409/429 : message du site à montrer tel quel)
+const r = await orbite.lier(code, joueur); send(res, r.statut, r.corps);
+// GET /api/orbite/droits : jeton de lien dans X-Orbite-Lien
+if (await orbite.verifierLien(compte, joueur, req.headers['x-orbite-lien']) === 'invalide') return send(res, 403, { erreur: 'lien_invalide' });
+const d = await orbite.droits(compte, joueur, { frais });               // { actifs, droits } | { delie } | { …, panne }
+send(res, 200, d.delie ? { delie: true } : { complet: d.actifs.includes('enluminure:complet'), ...(d.panne ? { panne: true } : {}) });
+// aussi : connexion(code), credits(), confirmerCredits(ids), delier(), jetonV3() (passage v2 → v3), oublier()
+```
+
+Mêmes jetons de lien que les copies d'Enluminure et d'Interligne pour le même secret : les appareils déjà reliés
+restent valables. Aucune dépendance (HMAC par WebCrypto).
 
 ## Développer
 

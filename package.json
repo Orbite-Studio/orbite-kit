@@ -69,6 +69,10 @@
     "./serveur": {
       "types": "./dist/serveur.d.ts",
       "default": "./dist/serveur.js"
+    },
+    "./serveur/compte": {
+      "types": "./dist/serveur-compte.d.ts",
+      "default": "./dist/serveur-compte.js"
     }
   },
   "sideEffects": false,

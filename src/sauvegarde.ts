@@ -96,6 +96,36 @@ export interface Emplacements<T> {
   adopter(emplacement: string, distante: T): 'fusion' | 'repris';
   /** Emplacement supprimé sur un autre appareil : vrai si le jeu l'a supprimé ici (il peut refuser : dernier profil). */
   supprimer(emplacement: string): boolean;
+  /**
+   * Vrai : un emplacement en ligne que cet appareil n'a encore ni envoyé ni adopté passe par `adopter`, même si
+   * `connu` répond oui. Indispensable avec un seul emplacement toujours présent (Teinte) : sinon un appareil
+   * fraîchement relié n'est pas traité comme neuf. emplacementUnique le met.
+   */
+  adopterHorsSuivi?: boolean;
+}
+
+/**
+ * Un seul emplacement (« principal ») : la partie de l'appareil. `adopter` reçoit la version en ligne quand l'appareil
+ * vient d'être relié : le jeu la reprend telle quelle (« repris ») ou y fusionne la sienne (« fusion »).
+ */
+export function emplacementUnique<T>(o: {
+  nom?: string;
+  lire(): T | null;
+  ecrire(donnees: T): void;
+  /** Partie vide (rien joué) : pas envoyée. */
+  vide?: (donnees: T) => boolean;
+  adopter(distante: T): 'fusion' | 'repris';
+}): Emplacements<T> {
+  const nom = o.nom ?? 'principal';
+  return {
+    adopterHorsSuivi: true,
+    connu: (e) => e === nom,
+    lire: (e) => (e === nom ? o.lire() : null),
+    ecrire: (e, d) => { if (e === nom) o.ecrire(d); },
+    aEnvoyer: () => { const d = o.lire(); return d && !o.vide?.(d) ? [nom] : []; },
+    adopter: (_e, d) => o.adopter(d),
+    supprimer: () => false,
+  };
 }
 
 export interface OptionsSauvegarde<T> {
@@ -241,7 +271,7 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         const connu = d.emplacement in m.emplacements;
         const s = suivi(m, d.emplacement);
         const sale = !connu || s.local !== s.envoye;
-        if (!emp.connu(d.emplacement)) {
+        if (!emp.connu(d.emplacement) || (!connu && emp.adopterHorsSuivi)) {
           if (d.supprime) continue;
           const distante = contenu(d);
           if (!distante) continue;

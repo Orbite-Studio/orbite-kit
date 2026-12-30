@@ -84,6 +84,13 @@ export interface OptionsBoutique<P extends string> {
   stockage: StockageAchats | null;
   /** Vérification serveur des achats ; absente : l'appareil fait foi. */
   verifier?: Verificateur<P> | null;
+  /**
+   * Achat direct alors que le serveur du jeu est injoignable : vrai pour débloquer tout de suite, comme les anciennes
+   * copies. Un définitif est accordé à titre provisoire (gardé d'un lancement à l'autre) et vérifié aux lancements
+   * suivants : retiré si le serveur le refuse. Un consommable est livré (et consommé) sans vérification.
+   * Faux par défaut : « en-attente », accordé au lancement suivant une fois vérifié.
+   */
+  provisoireSiInjoignable?: boolean;
   /** Prix affichés en mode test. */
   prixTest?: Partial<Record<P, string>>;
   /** Délai simulé d'un achat en mode test (ms). */
@@ -125,6 +132,8 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   const K_VERIFIES = `${K}.verifies`;
   /** Le serveur a répondu qu'il ne vérifie pas (pas d'identifiants Google) : comportement d'avant. */
   const K_SANS_VERIF = `${K}.sans-verification`;
+  /** Définitifs accordés à titre provisoire (serveur injoignable lors de l'achat), en attente de vérification. */
+  const K_PROVISOIRES = `${K}.provisoires`;
   const dispo = test || !!natif;
 
   const lire = (k: string): string[] => {
@@ -133,10 +142,11 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   const ecrire = (k: string, v: string[]) => { try { stockage?.setItem(k, JSON.stringify(v)); } catch { /* stockage plein ou bloqué */ } };
 
   const verifies = new Set<ProduitId>(lire(K_VERIFIES).filter(estProduit));
+  const provisoires = new Set<ProduitId>(o.provisoireSiInjoignable ? lire(K_PROVISOIRES).filter(estProduit) : []);
   let sansVerification = false;
   try { sansVerification = stockage?.getItem(K_SANS_VERIF) === '1'; } catch { /* */ }
   /** Un produit gardé en stockage n'est cru que s'il a été vérifié (ou si le serveur ne vérifie pas). */
-  const cru = (id: ProduitId) => !verifier || sansVerification || verifies.has(id);
+  const cru = (id: ProduitId) => !verifier || sansVerification || verifies.has(id) || provisoires.has(id);
   // sur le web (hors mode test), les clés d'achats Google Play ne valent rien : seule la boutique du site compte
   const possedes = new Set<ProduitId>(dispo ? lire(K).filter(estProduit).filter(id => PRODUITS[id].type === 'definitif').filter(cru) : []);
   /** Jetons d'achat dont les pièces ont déjà été livrées au jeu (évite tout double crédit). */
@@ -152,6 +162,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   const signaler = () => { for (const f of [...ecouteurs]) { try { f(); } catch { /* écouteur fautif */ } } };
   const sauverPossedes = () => ecrire(K, [...possedes]);
   const sauverVerifies = () => ecrire(K_VERIFIES, [...verifies]);
+  const sauverProvisoires = () => ecrire(K_PROVISOIRES, [...provisoires]);
   function noterSansVerification(v: boolean) {
     if (v === sansVerification) return;
     sansVerification = v;
@@ -181,7 +192,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
    * serveur, puis possédé ou livré. « attente » : serveur injoignable, nouvel essai au prochain démarrage (un
    * consommable n'est ni livré ni consommé, Google le garde).
    */
-  async function traiter(a: AchatNatif): Promise<'achete' | 'refuse' | 'attente' | 'ignore'> {
+  async function traiter(a: AchatNatif, direct = false): Promise<'achete' | 'refuse' | 'attente' | 'ignore'> {
     if (!estProduit(a.produit) || a.etat !== 'achete') return 'ignore';
     const id = a.produit;
     const info = PRODUITS[id];
@@ -192,16 +203,27 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       let change = false;
       if (possedes.delete(id)) { sauverPossedes(); change = true; }
       if (verifies.delete(id)) sauverVerifies();
+      if (provisoires.delete(id)) sauverProvisoires();
       if (change) signaler();
       return 'refuse';
     }
     if (v === 'injoignable') {
       // hors ligne : un définitif déjà vérifié une fois reste possédé ; rien d'autre n'est accordé
-      if (info.type === 'definitif' && (verifies.has(id) || sansVerification) && !possedes.has(id)) { possedes.add(id); sauverPossedes(); signaler(); }
+      if (info.type === 'definitif' && (verifies.has(id) || sansVerification || provisoires.has(id)) && !possedes.has(id)) { possedes.add(id); sauverPossedes(); signaler(); }
+      if (direct && o.provisoireSiInjoignable) {
+        // repli demandé par le jeu : débloqué tout de suite, vérifié plus tard (définitif) ou livré tel quel (pièces)
+        if (info.type === 'definitif') {
+          if (!verifies.has(id) && !provisoires.has(id)) { provisoires.add(id); sauverProvisoires(); }
+          if (!possedes.has(id)) { possedes.add(id); sauverPossedes(); }
+        } else await livrer(id, a.jeton);
+        signaler();
+        return 'achete';
+      }
       return info.type === 'definitif' && possedes.has(id) ? 'achete' : 'attente';
     }
     if (verifier) noterSansVerification(v === 'non-configure');
     if (v === 'ok' && info.type === 'definitif' && !verifies.has(id)) { verifies.add(id); sauverVerifies(); }
+    if (provisoires.delete(id)) sauverProvisoires();
     if (info.type === 'definitif' && !possedes.has(id)) { possedes.add(id); sauverPossedes(); }
     await livrer(id, a.jeton);
     signaler();
@@ -218,6 +240,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     for (const id of [...possedes]) if (!payes.has(id)) { possedes.delete(id); change = true; }
     if (change) sauverPossedes();
     for (const id of [...verifies]) if (!payes.has(id)) { verifies.delete(id); sauverVerifies(); }
+    for (const id of [...provisoires]) if (!payes.has(id)) { provisoires.delete(id); sauverProvisoires(); }
     for (const a of liste) await traiter(a);
     signaler();
   }
@@ -265,7 +288,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       let r: Awaited<ReturnType<PluginAchats['acheter']>>;
       try { r = await natif!.acheter({ produit: id, consommable: info.type === 'consommable' }); } catch { return 'erreur'; }
       if (r.etat === 'achete' && r.jeton) {
-        const t = await traiter({ produit: r.produit || id, jeton: r.jeton, etat: 'achete' });
+        const t = await traiter({ produit: r.produit || id, jeton: r.jeton, etat: 'achete' }, true);
         return t === 'achete' ? 'achete' : t === 'refuse' ? 'erreur' : 'en-attente';
       }
       if (r.etat === 'achete') return 'en-attente'; // sans jeton : traité par l'événement ou au prochain démarrage

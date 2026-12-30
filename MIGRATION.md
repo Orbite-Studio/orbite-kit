@@ -107,9 +107,39 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   Teinte : `new Mesure({ jeu: 'teinte', reprendre: { niveaux: 'niveau' }, hier: { niveau: 'niveaux_hier' }, … })`, puis
   `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
   Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.
-- **0.6.0 (compatible 0.5.0)**, demandes de la migration de Mosaïste. `src/natif/referrer.ts` → `lireInstallReferrer` ;
-  `src/natif/avis.ts` (`noteOpportune`, `compterSessionNote`, `proposerNote`) → `creerAvis(…).compterSession()` et
-  `.proposer()`, même clé `orbite.note` ; `src/natif/mise-a-jour.ts` → `creerMiseAJour(…).verifier()`, même clé
-  `orbite.maj.refus` et mêmes événements. Type `Adaptateur` exporté par `orbite-kit/pub`. Sous vitest,
-  `detecterPlateforme` voit le développement sans qu'on lui passe `dev`.
 
+## 0.5.0 → 0.6.0
+
+Compatible : rien à changer pour un jeu déjà sur 0.5.0, mêmes noms, mêmes clés, mêmes événements. Les nouveautés sont
+en option ; voici ce que chaque jeu peut retirer de son code.
+
+1. Mettre à jour la dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.6.0/orbite-kit-0.6.0.tgz"`.
+2. **Plugins natifs** : remplacer les enveloppes faites à la main (`.then(m => ({ requestReview: () => m.InAppReview.requestReview() }))`)
+   par `charger: pluginDe(() => import('@capacitor-community/in-app-review'), 'InAppReview')`, ou passer le plugin
+   directement (`charger: () => registerPlugin('X')`). Un plugin Capacitor rendu dans une promesse bloquait l'attente :
+   le kit lève maintenant une erreur claire au bout de 10 s au lieu d'attendre sans fin.
+3. **`src/natif/avis.ts`** (`noteOpportune`, `compterSessionNote`, `proposerNote`) → `creerAvis(…)` puis
+   `avis.compterSession()` au démarrage et `avis.proposer(version, mesurer, props)` après une réussite. Même clé
+   `orbite.note`, même événement `note_demandee`. Règles réglables : `regles: { sessionsMin, joursMin, ecartJours }`.
+4. **`src/natif/mise-a-jour.ts`** → `creerMiseAJour({ charger, textes, version, mesurer, calme }).verifier()`. Même clé
+   `orbite.maj.refus`, mêmes événements `maj_proposee` et `maj_acceptee`.
+5. **`src/natif/referrer.ts`** → `mesure.attendreReferrer(() => lireInstallReferrer({ charger: () => registerPlugin('InstallReferrer') }))`.
+6. **Mesure** : retirer les filtres faits dans `envoyer` :
+   - `parties_hier` retiré à la main → `partiesHier: false` ;
+   - `<type>: id` retiré à la main → `champEtape: false` ;
+   - coupure en build local → automatique, ou `active: false`.
+   Avec `reprendre`, l'ancien champ est de nouveau écrit, donc un retour en arrière du jeu garde ses compteurs. Une
+   étape finie après un rechargement envoie sa durée, avec `reprise: true`.
+7. **Sauvegarde à un seul emplacement** (Teinte) : `emplacements: emplacementUnique({ lire, ecrire, vide, adopter })`
+   au lieu d'un `connu` fait à la main. Ou bien `adopterHorsSuivi: true` sur ses `Emplacements`.
+8. **Achats** : pour retrouver le déblocage immédiat quand le serveur du jeu est injoignable (Interligne), ajouter
+   `provisoireSiInjoignable: true` à `creerBoutique`.
+9. **Serveur, liaison au compte** (Cogito, Frontière, Reelix, Interligne, Enluminure…) : `server/orbite.mjs` ou
+   `licences.mjs` → `creerLiaison({ jeu, nom })` de `orbite-kit/serveur/compte`. Les routes du jeu restent les siennes :
+   elles appellent `lier`, `connexion`, `droits`, `credits`, `confirmerCredits`, `delier` et `jetonV3` (passage v2 → v3).
+   Les jetons de lien sont identiques pour le même secret. Les formes de réponse (`complet`, `actif`…) restent celles du
+   jeu.
+10. **Pub** : `import type { Adaptateur } from 'orbite-kit/pub'` au lieu de
+    `Awaited<ReturnType<NonNullable<OptionsPub['fabrique']>>>`. Sous vitest, plus besoin de passer `dev` à
+    `detecterPlateforme`.
+11. **Hasard** : `melanger` mélange toujours la liste elle-même (suites inchangées). `copieMelangee` laisse l'original.

@@ -35,7 +35,10 @@ export const entre = (r: Hasard, min: number, max: number): number => min + enti
 /** Un élément au hasard (undefined si la liste est vide). */
 export const choisir = <T>(r: Hasard, t: readonly T[]): T | undefined => t[entier(r, t.length)];
 
-/** Mélange de Fisher-Yates, en place. */
+/**
+ * Mélange de Fisher-Yates **en place** : la liste donnée est modifiée, et rendue (comme Array.prototype.sort). Pour
+ * garder l'original, copieMelangee. Les deux tirent la même suite de nombres.
+ */
 export function melanger<T>(r: Hasard, t: T[]): T[] {
   for (let i = t.length - 1; i > 0; i--) {
     const j = entier(r, i + 1);
@@ -43,6 +46,9 @@ export function melanger<T>(r: Hasard, t: T[]): T[] {
   }
   return t;
 }
+
+/** Copie mélangée : l'original n'est pas touché ; même résultat que melanger sur une copie. */
+export function copieMelangee<T>(r: Hasard, t: readonly T[]): T[] { return melanger(r, [...t]); }
 
 /** Tirage pondéré : l'indice choisi selon les poids (positifs), -1 si tous sont nuls. */
 export function ponderer(r: Hasard, poids: readonly number[]): number {
