@@ -98,6 +98,20 @@ describe('mesure', () => {
     expect(recus[2]!.props).toHaveProperty('niveau_du_jour');
     expect(recus[3]!.props).not.toHaveProperty('niveau_du_jour');
   });
+  it('partieFin sans partie en cours : rien ; parties gardées 14 jours', () => {
+    const map = new Map<string, string>();
+    let t = Date.UTC(2026, 11, 1, 10);
+    const recus: Evenement[] = [];
+    const m = ouvrir(map, () => t, recus);
+    m.partieFin();
+    m.partieDebut(); m.partieFin(); m.partieFin();
+    expect(recus.map((e) => e.nom)).toEqual(['partie_debut', 'partie_fin']);
+    for (let i = 0; i < 30; i++) { t += 86_400_000; m.partieDebut(); }
+    expect(Object.keys(JSON.parse(map.get('essai.mesure')!).parties).length).toBeLessThanOrEqual(15);
+    const avant: Evenement[] = [];
+    ouvrir(new Map(), () => t, avant, { finSansDebut: true }).partieFin();
+    expect(avant.map((e) => e.nom)).toEqual(['partie_fin']);
+  });
   describe('envoi', () => {
     afterEach(() => vi.unstubAllGlobals());
     const brancher = (hote: string) => {
@@ -221,6 +235,19 @@ describe('achats : confiancePossedes (Cartolette)', () => {
     await non.initAchats();
     expect(non.possede('complet')).toBe(false);
     expect(ouvrir(s2, 'injoignable').possede('complet')).toBe(false);
+  });
+});
+
+describe('compte v3 : identifiant de partie donné par le jeu', () => {
+  it('appareil() rend celui du jeu s’il est valide, sinon celui de l’appareil', async () => {
+    const { compteOrbite } = await import('../src/compte-v3');
+    const m = new Map<string, string>();
+    let id: string | null = 'cogito:joueur-42';
+    const c = compteOrbite({ jeu: 'cogito', nom: 'Cogito', prefixeAppareil: 'cg-', cles: { lien: 'l', appareil: 'a', retour: 'r' }, appareil: () => id,
+      stockage: creerStockage(() => fauxStorage(m)) } as never);
+    expect(c.appareil()).toBe('cogito:joueur-42');
+    id = 'x';
+    expect(c.appareil()).toMatch(/^cg-/);
   });
 });
 

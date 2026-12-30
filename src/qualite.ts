@@ -86,6 +86,8 @@ export function palierSuivant(q: Qualite, imagesMs: number[]): Qualite | null {
 export interface OptionsQualite {
   /** Préfixe des clés : « tuileau » → tuileau.qualiteMesuree, tuileau.qualiteChoisie. */
   prefixe: string;
+  /** Vrai : revenir à « auto » garde la qualité retenue par la mesure (appareil trop lent). Faux par défaut : tout est remesuré. */
+  autoGardeMesure?: boolean;
   stockage?: Stockage;
   /** Recherche de l'URL, pour ?qualite=… en essai. */
   recherche?: () => string;
@@ -111,7 +113,8 @@ export function creerQualite(o: OptionsQualite): ReglageQualite {
   const choisie = (): Qualite | 'auto' => { const v = ls.get(CHOIX); return estQualite(v) ? v : 'auto'; };
   return {
     choisie,
-    choisir(q) { if (q === 'auto') { ls.remove(CHOIX); ls.remove(CLE); } else ls.set(CHOIX, q); },
+    // « auto » repart de zéro (Tuileau), ou garde la qualité retenue par la mesure avec autoGardeMesure (Foodiedrawl)
+    choisir(q) { if (q === 'auto') { ls.remove(CHOIX); if (!o.autoGardeMesure) ls.remove(CLE); } else ls.set(CHOIX, q); },
     effective(s) {
       try { const q = new URLSearchParams(recherche()).get('qualite'); if (estQualite(q)) return q; } catch { /* */ }
       const c = choisie();

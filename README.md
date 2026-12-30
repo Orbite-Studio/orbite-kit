@@ -243,6 +243,8 @@ Options 0.6.0, toutes facultatives :
 - `plateforme: 'android'` pour forcer la plateforme envoyée ; une TWA est reconnue d'elle-même (référent
   `android-app://` ou `?source=twa`, retenu pour la session) ;
 - les champs de l'état que le kit ne connaît pas (Frontière : `tuto`) sont gardés ;
+- `partieFin` sans partie en cours (jamais commencée, ou déjà finie) n'envoie rien ; `finSansDebut: true` pour
+  l'ancien comportement. Les compteurs de parties ne gardent que 14 jours ;
 - `active: false` : rien ne part au collecteur. Un build ouvert en local (localhost, 127.0.0.1, hors application) ne
   l'envoie plus, sauf `active: true` ou `VITE_MESURE_URL` ;
 - une étape commencée avant un rechargement garde sa durée à la fin, avec `reprise: true` (jeu fermé compris) ;

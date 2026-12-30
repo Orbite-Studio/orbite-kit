@@ -48,6 +48,12 @@ export interface OptionsCompteOrbite {
   cles: { lien: string; appareil: string; retour: string };
   /** Début de l'identifiant d'appareil tiré au hasard (« pp- » pour Plume & Pixel). */
   prefixeAppareil: string;
+  /**
+   * Identifiant de partie donné par le jeu (compte de jeu, partie retrouvée sur un autre appareil), au lieu de celui
+   * tiré pour cet appareil. orbitestudio.com reconnaît une partie déjà reliée : elle ne prend pas de place de plus.
+   * 8 à 128 caractères [A-Za-z0-9_.:@-] ; sinon (null, vide, invalide), l'identifiant de l'appareil.
+   */
+  appareil?: () => string | null | undefined;
   /** https://orbitestudio.com par défaut. */
   orbite?: string;
   /** Adresse complète de retour ; par défaut `<origine du jeu>/?orbite=retour`. Android : l'App Link du jeu. */
@@ -164,6 +170,10 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
   };
 
   function appareil(): string {
+    try {
+      const donne = o.appareil?.();
+      if (typeof donne === 'string' && /^[A-Za-z0-9_.:@-]{8,128}$/.test(donne)) return donne;
+    } catch { /* identifiant du jeu illisible : celui de l'appareil */ }
     let id = ls.get(o.cles.appareil);
     if (!id) {
       id = `${o.prefixeAppareil}${[...octets(12)].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, 24)}`;

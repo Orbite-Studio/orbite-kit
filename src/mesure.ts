@@ -70,6 +70,8 @@ export interface OptionsMesure {
   partiesHier?: boolean;
   /** etape : champ « <type>: id » (vrai par défaut). Faux si le jeu envoie l'identifiant lui-même, sous un autre nom. */
   champEtape?: boolean;
+  /** partieFin sans partieDebut (ou deux fois) : rien n'est envoyé. Vrai pour l'envoyer quand même (avant 0.6.0). */
+  finSansDebut?: boolean;
   /** Faux : pas de « <type>_du_jour » dans les fins, échecs et abandons d'étape, ni de partie_du_jour dans partie_fin
    *  (ils restent dans les débuts). Vrai par défaut. */
   duJourALaFin?: boolean;
@@ -251,6 +253,8 @@ export class Mesure {
   partieDebut(props: Props = {}) {
     const j = String(this.jour());
     this.etat.parties[j] = (this.etat.parties[j] ?? 0) + 1;
+    // 14 jours gardés (parties_hier et partie_du_jour n'en lisent que deux)
+    for (const k of Object.keys(this.etat.parties)) if (Number(k) < Number(j) - 14) delete this.etat.parties[k];
     this.debutPartie = this.now();
     this.emettre('partie_debut', { partie_du_jour: this.etat.parties[j], ...props });
     this.sauver();
@@ -258,6 +262,8 @@ export class Mesure {
 
   /** Durée calculée (secondes écoulées depuis partieDebut) sous dureeAuto ; le jeu peut la remplacer dans props. */
   partieFin(props: Props = {}) {
+    // sans partie en cours (déjà finie, ou jamais commencée) : rien n'est envoyé
+    if (this.debutPartie === null && this.o.finSansDebut !== true) return;
     const duree = this.debutPartie !== null ? Math.round((this.now() - this.debutPartie) / 1000) : 0;
     const duJour: Props = this.o.duJourALaFin === false ? {} : { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1 };
     this.emettre('partie_fin', { ...duJour, [this.o.dureeAuto ?? 'duree_s']: duree, ...props });
@@ -408,6 +414,7 @@ export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | '
     }
   }
   let actif = ls.get(CLE_ENVOI) !== 'non';
+  estTwa(); // dès la création : le référent android-app:// n'est lu qu'au premier chargement de la page
   /** Évaluée une seule fois, au premier envoi (dès l'ouverture du jeu). */
   let sessionTest: boolean | undefined;
   return {

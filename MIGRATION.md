@@ -148,7 +148,19 @@ en option ; voici ce que chaque jeu peut retirer de son code.
 11. **Pub** : `import type { Adaptateur } from 'orbite-kit/pub'` au lieu de
     `Awaited<ReturnType<NonNullable<OptionsPub['fabrique']>>>`. Sous vitest, plus besoin de passer `dev` à
     `detecterPlateforme`.
-12. **Hasard** : `melanger` mélange toujours la liste elle-même (suites inchangées). `copieMelangee` laisse l'original.
+12. **Compte v3, un seul compte de jeu sur plusieurs appareils** (Écluse, Tuileau, Cogito) : `appareil: () => idDePartie`
+    dans `compteOrbite`. orbitestudio.com reconnaît une partie déjà reliée sous cet identifiant : un deuxième appareil
+    ne prend pas de place de plus (vérifié dans `attachPlayer` du site).
+13. **Mesure, parties :** `partieFin` sans `partieDebut` (ou deux fois de suite) n'envoie plus rien. Garder l'ancien
+    comportement : `finSansDebut: true`. Les compteurs de parties ne gardent plus que 14 jours.
+14. **Qualité :** `autoGardeMesure: true` pour que revenir à « auto » garde la qualité retenue par la mesure.
+15. **CSP :** un jeu qui appelle orbitestudio.com en v3 (compte, sauvegarde, droits) doit avoir `https://orbitestudio.com`
+    dans le `connect-src` de sa Content-Security-Policy (en-têtes nginx, `<meta http-equiv>`), sinon tout échoue
+    « hors ligne ».
+16. **Docker :** un serveur qui importe `orbite-kit/serveur` ou `orbite-kit/serveur/compte` doit installer ou copier
+    `node_modules/orbite-kit` dans son image (par exemple `COPY package*.json ./` puis `RUN npm ci --omit=dev`, avec
+    orbite-kit dans `dependencies` et non `devDependencies`).
+17. **Hasard** : `melanger` mélange toujours la liste elle-même (suites inchangées). `copieMelangee` laisse l'original.
 
 **Corrigé par l'audit (rien à faire dans les jeux, sinon une vérification) :**
 - **achats :** un 400 `{ ok: false }` du serveur du jeu (jeton mal formé, produit inconnu) compte comme un refus, plus
