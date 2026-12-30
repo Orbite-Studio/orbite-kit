@@ -187,7 +187,9 @@ créée hors web. Garder en revanche, dans l'appli, l'absence de tout lien vers 
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
-## 0.7.1 → version suivante (en préparation, pas encore publiée)
+## 0.7.1 → 0.7.2
+
+Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.2/orbite-kit-0.7.2.tgz"`.
 
 - **Qualité, seuil de descente du jeu** (Frontière) : `baisse: { fpsMax: 48, dureeMs: 3000 }` dans `creerQualite`
   (avec `mesure(…, { fenetreMs: 1000 })` pour une durée fine) au lieu de la règle du kit.
