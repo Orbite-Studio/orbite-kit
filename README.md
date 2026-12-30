@@ -17,7 +17,7 @@ distribution : [CONCEPTION.md](CONCEPTION.md) (validée le 30/12/2026).
 | `orbite-kit/achats` | 0.3.0 | Achats Google Play : catalogue du jeu, vérification serveur, hors ligne, consommables livrés une fois, mode test |
 | `orbite-kit/mesure` | 0.3.0 | Mesure d'audience : sessions, retours J1–J30, acquisition (utm, Google Ads, Install Referrer), refus du joueur |
 | `orbite-kit/pub` | 0.3.0 | La brique pub (ex-`orbite-pub` 0.1.2) : Poki, CrazyGames, GameDistribution, H5, AdMob, règles du studio |
-| `serveur` | à venir | vérification des achats Google Play côté serveur (`server/achats.mjs` des jeux) |
+| `orbite-kit/serveur` | 0.4.0 | **Côté serveur (Node 20+)** : vérification et confirmation des achats Google Play, réponse de `/api/achats/verifier`, CORS de l'application |
 
 Aucune dépendance d'exécution. Aucun état gardé au niveau des modules : tout vit dans les objets créés par le jeu,
 et le stockage, `fetch` et `location` sont relus à chaque appel. Les tests d'un jeu peuvent donc les remplacer
@@ -189,6 +189,29 @@ La brique `orbite-pub` (0.1.2) vit désormais ici : ne plus la recopier dans `sr
 import { initPub } from 'orbite-kit/pub';
 const pub = await initPub({ jeu: 'tuileau', profil: 'casual', surPause, surReprise, sansPub: () => boutique.avantage('sansPub'), env: import.meta.env });
 ```
+
+### serveur (dans `server/` du jeu)
+
+```js
+import { creerVerificateur, repondreVerification, enTetesCors } from 'orbite-kit/serveur';
+
+const verifier = creerVerificateur({                   // GOOGLE_PLAY_COMPTE_SERVICE : clé JSON du compte de service
+  paquet: 'com.orbitestudio.tuileau',
+  definitifs: ['tuileau_complet', 'tuileau_sans_pub'],
+  consommables: ['tuileau_pieces_s', 'tuileau_pieces_m'],
+});
+
+if (p === '/api/achats/verifier') {
+  const cors = enTetesCors(req.headers.origin);       // WebView Capacitor seulement
+  if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+  if (limited(`achat:${ip}`, 20)) return send(res, 429, { erreur: 'trop_de_requetes' });
+  const r = await repondreVerification(verifier, await readJson(req));
+  res.writeHead(r.statut, { ...cors, 'content-type': 'application/json' });
+  return res.end(JSON.stringify(r.corps));
+}
+```
+
+Sans dépendance : le JWT du compte de service est signé par WebCrypto. Rien n'est gardé, ni jeton ni acheteur.
 
 ## Développer
 

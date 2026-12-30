@@ -1,6 +1,6 @@
 {
   "name": "orbite-kit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Briques communes des jeux Orbite Studio : stockage, compte Orbite, sauvegarde en ligne (puis serveur, mesure, pub, achats)",
   "type": "module",
   "license": "UNLICENSED",
@@ -64,6 +64,10 @@
     "./pub/adaptateurs/admob": {
       "types": "./dist/pub/adaptateurs/admob.d.ts",
       "default": "./dist/pub/adaptateurs/admob.js"
+    },
+    "./serveur": {
+      "types": "./dist/serveur.d.ts",
+      "default": "./dist/serveur.js"
     }
   },
   "sideEffects": false,

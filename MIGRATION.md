@@ -94,4 +94,10 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   fonction du jeu. Le plugin natif `AchatsPlay` et `server/achats.mjs` restent dans le jeu.
 - **`mesure` :** les événements propres au jeu passent par `mesure.evenement(nom, props)`.
 - **`pub` :** supprimer `src/pub/`, importer `orbite-kit/pub`, ajouter `env: import.meta.env`.
+- **`serveur` :** `server/achats.mjs` → `orbite-kit/serveur`. Tuileau et Enluminure : `creerVerificateur` a les mêmes
+  options et rend les mêmes réponses (leurs tests serveur passent tels quels sur le kit) ; `_oublierJeton()` devient
+  `verifier.oublierJeton()`. Écluse, Interligne et Plume ont l'ancienne version (`verifierEtConfirmer`) : deux réponses
+  changent, à vérifier avec leur client avant de migrer. Un jeton inconnu de Google répond 200 `{ ok: false }` (au lieu
+  de 404), et une confirmation refusée par Google laisse l'achat valable (au lieu de 502) : Google la retente, et
+  l'application aussi.
 
