@@ -271,8 +271,9 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
     };
     try {
       const r = await transport.lister();
-      if (coupee()) return;
+      // révoqué : « délié » même si le jeu a appelé oublier() entre-temps (surDelie du compte)
       if (r.corps.revoque) return changer({ etat: 'delie' });
+      if (coupee()) return;
       if (r.statut !== 200 || !Array.isArray(r.corps.sauvegardes)) return changer({ etat: 'hors-ligne', derniere: lireMeta().derniere });
       const distantes = r.corps.sauvegardes as Distante[];
       const parEmplacement = new Map(distantes.map((d) => [d.emplacement, d]));
@@ -284,8 +285,8 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         if (d && !d.supprime) {
           // révision vue ici avant la suppression : si un autre appareil a écrit depuis, le site refuse (409)
           const s = await transport.supprimer(e, m.revSupprimes?.[e] ?? 0);
-          if (coupee()) return;
           if (s.corps.revoque) return changer({ etat: 'delie' });
+          if (coupee()) return;
           if (s.statut === 409) {
             // joué ailleurs depuis : la suppression est abandonnée, la version en ligne revient ici (étape 2)
             m = lireMeta();
@@ -388,8 +389,8 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         m = lireMeta();
         const local = suivi(m, e).local;
         const w = await transport.ecrire(e, suivi(m, e).revision, { format: o.format, [CHAMP]: donnees });
-        if (coupee()) return;
         if (w.corps.revoque) return changer({ etat: 'delie' });
+        if (coupee()) return;
         if (w.statut === 200 && typeof w.corps.revision === 'number') {
           m = lireMeta();
           const t = suivi(m, e);

@@ -20,3 +20,18 @@ export function plateforme(): 'android' | 'ios' | 'web' {
 }
 
 export const estAndroid = (): boolean => plateforme() === 'android';
+
+/** Appli Android en TWA (Trusted Web Activity) : référent android-app:// ou ?source=twa, retenu pour la session. */
+export function estTwa(): boolean {
+  try {
+    const ss = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    if (ss?.getItem('orbite.twa') === '1') return true;
+    const ref = String((globalThis as { document?: { referrer?: string } }).document?.referrer ?? '');
+    const twa = ref.startsWith('android-app://') || new URLSearchParams(String(globalThis.location?.search ?? '')).get('source') === 'twa';
+    if (twa) ss?.setItem('orbite.twa', '1');
+    return twa;
+  } catch { return false; }
+}
+
+/** Dans une application (Capacitor natif, ou TWA Android) plutôt que dans un navigateur. */
+export const dansAppli = (): boolean => estNatif() || estTwa();

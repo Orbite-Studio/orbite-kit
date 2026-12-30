@@ -108,6 +108,19 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
   Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.
 
+## 0.6.0 → version suivante (en préparation, pas encore publiée)
+
+Corrections, rien à changer dans les jeux :
+- **Rappels :** `creerRappel` et `creerRappels` programment des alarmes inexactes (`isExactNotification: false`). Avec
+  @capacitor/local-notifications 8.3+, l'écran « Alarmes et rappels » ne s'ouvre plus sur Android 12+ (Guinguelune peut
+  retirer son contournement).
+- **Mesure :** une TWA rechargée reste comptée comme l'appli Android (Cogito). `estTwa` et `dansAppli` (natif ou TWA)
+  sont aussi dans `orbite-kit/plateforme`.
+- **Mesure, `active` :** ne pas la donner en général (build local coupé). `active: true` envoie partout, même en local ;
+  la doc le dit maintenant (Naguère).
+- **Sauvegarde :** un jeton révoqué laisse l'état `delie`, même si le jeu appelle `oublier()` dans `surDelie` (Orbitum,
+  Teinte).
+
 ## 0.5.0 → 0.6.0
 
 Compatible : rien à changer pour un jeu déjà sur 0.5.0, mêmes noms, mêmes clés, mêmes événements. Les nouveautés sont

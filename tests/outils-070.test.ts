@@ -123,7 +123,7 @@ describe('natif : outils', () => {
     ]);
     expect(annules).toEqual([[7100, 7101, 7102]]);
     expect(programmes[0]).toHaveLength(3);
-    expect(programmes[0]![0]).toEqual({ id: 7100, title: 'Escale', body: 'Arrivée', channelId: 'escales', smallIcon: 'ic_stat_jeu',
+    expect(programmes[0]![0]).toEqual({ id: 7100, title: 'Escale', body: 'Arrivée', channelId: 'escales', smallIcon: 'ic_stat_jeu', isExactNotification: false,
       extra: { port: 'Ajaccio' }, schedule: { at: new Date(T + 3_600_000), allowWhileIdle: false } });
     expect((programmes[0] as { id: number; title: string }[]).map((x) => [x.id, x.title])).toEqual([[7100, 'Escale'], [7101, 'Deux'], [7102, 'Trois']]);
     await r.programmer([]);

@@ -248,8 +248,8 @@ Options 0.6.0, toutes facultatives :
 - les champs de l'état que le kit ne connaît pas (Frontière : `tuto`) sont gardés ;
 - `partieFin` sans partie en cours (jamais commencée, ou déjà finie) n'envoie rien ; `finSansDebut: true` pour
   l'ancien comportement. Les compteurs de parties ne gardent que 14 jours ;
-- `active: false` : rien ne part au collecteur. Un build ouvert en local (localhost, 127.0.0.1, hors application) ne
-  l'envoie plus, sauf `active: true` ou `VITE_MESURE_URL` ;
+- `active` : ne pas la donner en général. Un build ouvert en local (localhost, 127.0.0.1, hors application) n'envoie
+  rien, sauf `VITE_MESURE_URL` ; `active: true` envoie partout, même en local ; `active: false` n'envoie jamais ;
 - une étape commencée avant un rechargement garde sa durée à la fin, avec `reprise: true` (jeu fermé compris) ;
 - avec `reprendre`, l'ancien champ (`grilles`, `niveaux`) est aussi écrit : un retour à l'ancienne version du jeu
   retrouve ses compteurs du jour.

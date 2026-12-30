@@ -13,6 +13,7 @@
 // clés sont mis en [a-z0-9_] (pourCollecte) : sinon le collecteur écarte l'événement.
 import { detecterPlateforme } from './pub/pub.js';
 import { store, type Stockage } from './stockage.js';
+import { estTwa } from './plateforme.js';
 
 type Env = Record<string, unknown>;
 const META = (): Env | undefined => (import.meta as { env?: Env }).env;
@@ -78,8 +79,9 @@ export interface OptionsMesure {
   /** Plateforme envoyée au collecteur, si le kit ne la reconnaît pas. Par défaut : « android » dans l'appli Capacitor
    *  ou une TWA (référent android-app://, ou ?source=twa, retenu pour la session), « ios », sinon « web ». */
   plateforme?: 'web' | 'android' | 'ios';
-  /** Faux : rien ne part au collecteur (l'événement « orbite-mesure » reste émis sur window). Vrai par défaut, sauf
-   *  sur un build ouvert en local (localhost, 127.0.0.1) hors application : coupé, sauf si VITE_MESURE_URL est donnée. */
+  /** Non donnée (conseillé) : envoi, sauf sur un build ouvert en local (localhost, 127.0.0.1) hors application, coupé
+   *  sauf si VITE_MESURE_URL est donnée. Vrai : envoi partout, même en local (pour tester le collecteur). Faux : rien ne
+   *  part au collecteur (l'événement « orbite-mesure » reste émis sur window). */
   active?: boolean;
   /** Ancienne clé de refus (« oui » = mesure coupée), reprise une fois dans cleEnvoi puis effacée (Tonnelle : <jeu>.mesureCoupee). */
   ancienneCleCoupee?: string;
@@ -567,17 +569,7 @@ function buildLocal(): boolean {
   try { return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/.test(String(globalThis.location?.hostname ?? '')); } catch { return false; }
 }
 
-/** Appli Android en TWA (Trusted Web Activity) : référent android-app:// ou ?source=twa, retenu pour la session. */
-export function estTwa(): boolean {
-  try {
-    const ss = (globalThis as { sessionStorage?: Storage }).sessionStorage;
-    if (ss?.getItem('orbite.twa') === '1') return true;
-    const ref = String((globalThis as { document?: { referrer?: string } }).document?.referrer ?? '');
-    const twa = ref.startsWith('android-app://') || new URLSearchParams(String(globalThis.location?.search ?? '')).get('source') === 'twa';
-    if (twa) ss?.setItem('orbite.twa', '1');
-    return twa;
-  } catch { return false; }
-}
+export { estTwa } from './plateforme.js';
 
 /** Adresse de la page, lue et réécrite par appliquerReferrerTwa (injectable en test). */
 export interface LieuPage {
@@ -691,7 +683,9 @@ const parametres = (url: string) => {
 
 /** Application Android : Capacitor natif, ou TWA (ouverte par android-app://… ou avec ?source=twa). */
 export const estAppAndroid = (c: Pick<Contexte, 'url' | 'referrer' | 'natif' | 'ios'>) =>
-  (c.natif && !c.ios) || c.referrer.startsWith('android-app://') || parametres(c.url).get('source') === 'twa';
+  (c.natif && !c.ios) || c.referrer.startsWith('android-app://') || parametres(c.url).get('source') === 'twa' ||
+  // TWA rechargée : le référent android-app:// est perdu, estTwa() l'a gardé pour l'onglet
+  (!c.natif && estTwa());
 /** Magasin de l'application : « play » (Android), « app_store » (iOS), vide sur le web. */
 const magasin = (c: Contexte) => (c.natif && c.ios ? 'app_store' : estAppAndroid(c) ? 'play' : '');
 

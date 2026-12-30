@@ -200,6 +200,8 @@ export function creerRappel(o: OptionsRappel) {
           notifications: [{
             id: o.id, title: titre, body: texte, channelId: o.canal,
             ...(o.icone ? { smallIcon: o.icone } : {}),
+            // alarme inexacte : sinon le plugin 8.3+ ouvre « Alarmes et rappels » sur Android 12+ (ignoré avant 8.3)
+            isExactNotification: false,
             schedule: { on: horaire(heure, minute), repeats: true, allowWhileIdle: false },
           }],
         });
@@ -253,6 +255,8 @@ export function creerRappels(o: OptionsRappels) {
           .map(({ r, at }, i) => ({
             id: base + i, title: r.titre, body: r.texte, channelId: o.canal,
             ...(o.icone ? { smallIcon: o.icone } : {}),
+            // alarme inexacte : sinon le plugin 8.3+ ouvre « Alarmes et rappels » sur Android 12+ (ignoré avant 8.3)
+            isExactNotification: false,
             ...(r.donnees ? { extra: r.donnees } : {}),
             schedule: { at: new Date(at), allowWhileIdle: false },
           }));
