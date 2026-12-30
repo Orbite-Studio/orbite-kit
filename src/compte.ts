@@ -202,7 +202,8 @@ export function creerCompte(o: OptionsCompte): Compte {
       const code = p.get('code') ?? '';
       const etat = p.get('etat') ?? '';
       const attendu = ss.get(o.cles.etat);
-      ss.remove(o.cles.etat);
+      // consommé seulement par le retour qui porte cet état : un retour égaré ou répété ne l'efface pas
+      if (etat && etat === attendu) ss.remove(o.cles.etat);
       if (!code || !etat || etat !== attendu) return { ok: false, raison: 'etat' };
       const r = await post('/relier', { code, joueur: appareil() }).catch(() => null);
       if (r?.ok && typeof r.corps.compte === 'string') {

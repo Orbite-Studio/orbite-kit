@@ -14,23 +14,63 @@ export function graineDe(texte: string): number {
   return h >>> 0;
 }
 
+/**
+ * Graine 32 bits « à la Java » (String.hashCode : h = h * 31 + code, sur 32 bits signés), celle de Cogito. Pour
+ * hasardDuJour(jeu, jour, { graine: graineJava }) quand le jeu tirait déjà ses suites ainsi.
+ */
+export function graineJava(texte: string): number {
+  let h = 0;
+  for (let i = 0; i < texte.length; i++) h = (h * 31 + texte.charCodeAt(i)) | 0;
+  return h;
+}
+
+/** Sortie de mulberry32 pour un état déjà avancé : entier 32 bits non signé. */
+function melange(a: number): number {
+  let t = a;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return (t ^ (t >>> 14)) >>> 0;
+}
+
 /** Générateur mulberry32 : nombres dans [0, 1). */
 export function hasard(graine: number): Hasard {
   let a = graine >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    return melange(a) / 4294967296;
   };
 }
 
-/** Entier dans [0, n). */
-export const entier = (r: Hasard, n: number): number => Math.floor(r() * n);
+/** Générateur dont l'état se sauvegarde (partie reprise, serveur) : creerRng(rng.etat) reprend la suite au même point. */
+export interface Rng {
+  /** Entier 32 bits non signé. */
+  suivant(): number;
+  /** Nombre dans [0, 1) : la même suite que hasard(graine)(). */
+  reel(): number;
+  /** suivant() % n (0 si n < 1). */
+  entier(n: number): number;
+  /** État courant, à sauvegarder. */
+  readonly etat: number;
+}
 
-/** Entier dans [min, max] (bornes comprises). */
-export const entre = (r: Hasard, min: number, max: number): number => min + entier(r, max - min + 1);
+/** Générateur mulberry32 à état lisible (repris de src/serveur/rng.ts de Corsaven et Guinguelune). */
+export function creerRng(etat: number): Rng {
+  let a = etat >>> 0;
+  const suivant = (): number => { a = (a + 0x6d2b79f5) >>> 0; return melange(a); };
+  return {
+    suivant,
+    reel: () => suivant() / 4294967296,
+    entier: (n) => { const x = suivant(); return n >= 1 ? x % Math.floor(n) : 0; },
+    get etat() { return a; },
+  };
+}
+
+/** Entier dans [0, n) ; 0 si n <= 0 (un nombre est tiré quand même : la suite ne change pas). */
+export const entier = (r: Hasard, n: number): number => { const x = r(); return n > 0 ? Math.floor(x * n) : 0; };
+
+/** Entier dans [min, max] (bornes comprises, échangées si min > max). */
+export const entre = (r: Hasard, min: number, max: number): number =>
+  (min > max ? max + entier(r, min - max + 1) : min + entier(r, max - min + 1));
 
 /** Un élément au hasard (undefined si la liste est vide). */
 export const choisir = <T>(r: Hasard, t: readonly T[]): T | undefined => t[entier(r, t.length)];
@@ -50,13 +90,16 @@ export function melanger<T>(r: Hasard, t: T[]): T[] {
 /** Copie mélangée : l'original n'est pas touché ; même résultat que melanger sur une copie. */
 export function copieMelangee<T>(r: Hasard, t: readonly T[]): T[] { return melanger(r, [...t]); }
 
-/** Tirage pondéré : l'indice choisi selon les poids (positifs), -1 si tous sont nuls. */
+/** Poids utilisable : négatif, NaN ou infini comptent pour 0. */
+const poidsSur = (p: number): number => (Number.isFinite(p) && p > 0 ? p : 0);
+
+/** Tirage pondéré : l'indice choisi selon les poids (positifs ; négatif, NaN ou infini = 0), -1 si tous sont nuls. */
 export function ponderer(r: Hasard, poids: readonly number[]): number {
-  const total = poids.reduce((s, p) => s + Math.max(0, p), 0);
+  const total = poids.reduce((s, p) => s + poidsSur(p), 0);
   if (!(total > 0)) return -1;
   let x = r() * total;
   for (let i = 0; i < poids.length; i++) {
-    x -= Math.max(0, poids[i]!);
+    x -= poidsSur(poids[i]!);
     if (x < 0) return i;
   }
   return poids.length - 1;
@@ -74,5 +117,9 @@ export function ecartJours(a: string, b: string): number {
   return Math.round((t(b) - t(a)) / 86_400_000);
 }
 
-/** Générateur du défi du jour : le même pour tous les joueurs d'un jeu, ce jour-là. */
-export const hasardDuJour = (jeu: string, jour: string = jourLocal()): Hasard => hasard(graineDe(`${jeu}:${jour}`));
+/**
+ * Générateur du défi du jour : le même pour tous les joueurs d'un jeu, ce jour-là. Graine FNV-1a (graineDe) par défaut ;
+ * `graine` pour garder celle du jeu (graineJava pour Cogito).
+ */
+export const hasardDuJour = (jeu: string, jour: string = jourLocal(), o: { graine?: (texte: string) => number } = {}): Hasard =>
+  hasard((o.graine ?? graineDe)(`${jeu}:${jour}`));

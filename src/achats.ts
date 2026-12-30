@@ -9,6 +9,8 @@
 //   Google Play). Un produit n'est « possédé », et des pièces livrées, qu'après une réponse OK. Hors ligne, un produit
 //   définitif reste possédé s'il a déjà été vérifié une fois. Serveur sans identifiants Google (503
 //   verification_indisponible) : l'achat vu par Google Play sur l'appareil suffit.
+// - creditServeur : le serveur du jeu crédite et consomme lui-même (Corsaven) ; l'application ne fait que transmettre.
+// - pluginNativePurchases : adaptateur du plugin @capgo/native-purchases, à la place d'AchatsPlay.
 
 export interface InfoProduit {
   type: 'definitif' | 'consommable';
@@ -39,13 +41,23 @@ export interface PluginAchats {
 export type Verdict = 'ok' | 'refuse' | 'non-configure' | 'injoignable';
 export type Verificateur<P extends string = string> = (produit: P, jeton: string) => Promise<Verdict>;
 
+/** Ce que verificateurServeur ajoute à chaque requête (serveur qui crédite le joueur : qui il est, sa session). */
+export interface OptionsVerificateurServeur {
+  /** Champs ajoutés au corps JSON (produit et jeton restent ceux de l'achat). */
+  corps?: () => Record<string, unknown> | Promise<Record<string, unknown>>;
+  /** En-têtes ajoutés (jeton de session du joueur…). */
+  entetes?: () => Record<string, string> | Promise<Record<string, string>>;
+}
+
 /** Vérificateur qui interroge l'API du jeu (dans l'application, autre origine que le site : URL complète). */
-export function verificateurServeur(url: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Verificateur {
+export function verificateurServeur(url: string, fetchFn: typeof fetch = (...a) => fetch(...a), o: OptionsVerificateurServeur = {}): Verificateur {
   return async (produit, jeton) => {
     try {
+      const extra = o.corps ? await o.corps() : {};
+      const entetes = o.entetes ? await o.entetes() : {};
       const r = await fetchFn(url, {
-        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ produit, jeton }), signal: AbortSignal.timeout(10_000),
+        method: 'POST', cache: 'no-store', headers: { ...entetes, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...extra, produit, jeton }), signal: AbortSignal.timeout(10_000),
       });
       const j = await r.json().catch(() => ({})) as { ok?: boolean; erreur?: string };
       if (r.status === 503 && j.erreur === 'verification_indisponible') return 'non-configure';
@@ -100,6 +112,18 @@ export interface OptionsBoutique<P extends string> {
    * lancement après la mise à jour perdait son achat jusqu'au lancement suivant. Pris en compte une seule fois.
    */
   confiancePossedes?: boolean;
+  /**
+   * Le serveur du jeu détient l'état du jeu et crédite lui-même les achats (Corsaven) : l'application ne livre jamais
+   * de pièces (aucun appel à surPieces, rien dans `<prefixe>.achats.livres`, pour un consommable comme pour un
+   * définitif qui en donne) et ne consomme jamais (le serveur consomme après avoir crédité). Elle envoie seulement
+   * chaque achat payé à `verifier` (achat direct, événement, restauration au démarrage) : réponse « ok » → 'achete'
+   * (le jeu relit alors son état sur le serveur, par exemple dans surAchats). Serveur injoignable ou non configuré, ou
+   * pas de `verifier` : un consommable reste 'en-attente' (Google le garde, renvoyé au prochain démarrage tant que le
+   * serveur ne l'a pas consommé ; le serveur doit donc accepter un jeton déjà crédité sans recréditer) ;
+   * provisoireSiInjoignable ne livre rien. Les définitifs restent suivis sur l'appareil comme d'habitude (possede).
+   * Sans effet en mode test (achats simulés livrés sur l'appareil). Faux par défaut.
+   */
+  creditServeur?: boolean;
   /** Prix affichés en mode test. */
   prixTest?: Partial<Record<P, string>>;
   /** Délai simulé d'un achat en mode test (ms). */
@@ -194,8 +218,12 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     try { await natif.consommer({ jeton }); } catch { /* nouvel essai au prochain démarrage (déjà livré : pas de double crédit) */ }
   }
 
+  /** Achats crédités par le serveur du jeu (creditServeur) : rien n'est livré ni consommé ici. */
+  const parServeur = !test && !!o.creditServeur;
+
   /** Livre les pièces d'un achat, une seule fois par jeton, puis consomme l'achat s'il est consommable. */
   async function livrer(id: ProduitId, jeton: string) {
+    if (parServeur) return;
     const info = PRODUITS[id];
     if (livres.includes(jeton)) { if (info.type === 'consommable') await consommer(jeton); return; }
     if (!info.pieces) return;
@@ -220,7 +248,9 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     const id = a.produit;
     const info = PRODUITS[id];
     // pièces déjà livrées (consommation ratée) : on termine la consommation, sans rien recréditer ni revérifier
-    if (info.type === 'consommable' && livres.includes(a.jeton)) { await consommer(a.jeton); return 'achete'; }
+    if (!parServeur && info.type === 'consommable' && livres.includes(a.jeton)) { await consommer(a.jeton); return 'achete'; }
+    // crédit par le serveur, sans serveur pour le recevoir : rien à accorder
+    if (parServeur && !verifier && info.type === 'consommable') return 'attente';
     const v: Verdict = verifier ? await verifier(id, a.jeton).catch(() => 'injoignable' as const) : 'ok';
     if (v === 'refuse') {
       let change = false;
@@ -229,6 +259,12 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       if (provisoires.delete(id)) sauverProvisoires();
       if (change) signaler();
       return 'refuse';
+    }
+    if (parServeur && info.type === 'consommable') {
+      // le serveur a crédité (ok) ; sinon il n'a rien reçu, l'achat reste chez Google pour le prochain démarrage
+      if (v !== 'ok') return 'attente';
+      signaler();
+      return 'achete';
     }
     if (v === 'injoignable') {
       // hors ligne : un définitif déjà vérifié une fois reste possédé ; rien d'autre n'est accordé
@@ -339,5 +375,111 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       return () => { ecouteursPieces.delete(f); };
     },
     avantage(a: string) { return IDS.some(id => PRODUITS[id].type === 'definitif' && !!PRODUITS[id].avantages?.includes(a) && possedes.has(id)); },
+  };
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Adaptateur du plugin @capgo/native-purchases (Corsaven) vers PluginAchats, sans dépendance : seules les méthodes
+// utilisées sont décrites ici (API de dist/esm/definitions.d.ts du plugin).
+
+/** Transaction du plugin @capgo/native-purchases (champs utilisés). */
+export interface TransactionNP {
+  productIdentifier: string;
+  purchaseToken?: string;
+  /** Android : « 1 » payé, « 0 » en attente. */
+  purchaseState?: string;
+  [champ: string]: unknown;
+}
+/** Produit du plugin @capgo/native-purchases (champs utilisés). */
+export interface ProduitNP { identifier: string; priceString?: string; price?: number; currencyCode?: string }
+/** Partie de NativePurchasesPlugin utilisée par l'adaptateur. */
+export interface PluginNativePurchases {
+  getProducts(o: { productIdentifiers: string[]; productType?: never }): Promise<{ products: ProduitNP[] }>;
+  getPurchases(o?: { productType?: never }): Promise<{ purchases: TransactionNP[] }>;
+  purchaseProduct(o: {
+    productIdentifier: string; productType?: never; appAccountToken?: string; isConsumable?: boolean; autoAcknowledgePurchases?: boolean;
+  }): Promise<TransactionNP>;
+  consumePurchase(o: { purchaseToken: string }): Promise<void>;
+  addListener(e: 'transactionUpdated', f: (t: TransactionNP) => void): Promise<{ remove(): Promise<void> }>;
+}
+
+export interface OptionsNativePurchases {
+  /**
+   * Compte obfusqué du joueur passé à Google (appAccountToken → obfuscatedExternalAccountId, 64 caractères au plus) :
+   * par exemple jetonCompteApp(jeu, joueur) de orbite-kit/serveur, calculé à l'avance. null : aucun.
+   */
+  compteApp?: () => string | null | Promise<string | null>;
+  /**
+   * Vrai par défaut : un définitif est confirmé (acknowledge) par le plugin sur l'appareil, comme AchatsPlay. Faux :
+   * autoAcknowledgePurchases: false, la confirmation est laissée au serveur (creerVerificateur la fait) ; le jeu doit
+   * alors appeler configure({ autoFinishTransactions: false }) dans `charger`. Un consommable n'est jamais confirmé ni
+   * consommé par le plugin : la boutique (ou le serveur, creditServeur) le consomme après l'avoir livré.
+   */
+  confirmationAppareil?: boolean;
+}
+
+const etatNP = (t: TransactionNP): 'achete' | 'en-attente' => (!t.purchaseState || t.purchaseState === '1' ? 'achete' : 'en-attente');
+const INAPP = 'inapp' as never;
+
+/**
+ * PluginAchats fait du plugin @capgo/native-purchases. `charger` rend le plugin (import dynamique, configure,
+ * isBillingSupported) ou null s'il manque : chaque appel échoue alors, et la boutique garde son état connu.
+ *
+ *   natif: android ? pluginNativePurchases(charger, { compteApp: () => compte, confirmationAppareil: false }) : null
+ */
+export function pluginNativePurchases(
+  charger: () => PluginNativePurchases | null | Promise<PluginNativePurchases | null>, o: OptionsNativePurchases = {},
+): PluginAchats {
+  let p: Promise<PluginNativePurchases | null> | null = null;
+  const plugin = async (): Promise<PluginNativePurchases> => {
+    p ??= Promise.resolve().then(charger).catch(() => null);
+    const x = await p;
+    if (!x) { p = null; throw new Error('native-purchases indisponible'); }
+    return x;
+  };
+  const versAchat = (t: TransactionNP): AchatNatif | null =>
+    t && typeof t.productIdentifier === 'string' && typeof t.purchaseToken === 'string' && t.purchaseToken
+      ? { produit: t.productIdentifier, jeton: t.purchaseToken, etat: etatNP(t) } : null;
+  return {
+    async details({ produits }) {
+      const { products } = await (await plugin()).getProducts({ productIdentifiers: produits, productType: INAPP });
+      return {
+        produits: (products ?? []).filter(x => x && typeof x.identifier === 'string').map(x => ({
+          produit: x.identifier,
+          ...(x.priceString ? { prix: x.priceString } : {}),
+          ...(typeof x.price === 'number' ? { montant: x.price } : {}),
+          ...(x.currencyCode ? { devise: x.currencyCode } : {}),
+        })),
+      };
+    },
+    async achats() {
+      const { purchases } = await (await plugin()).getPurchases({ productType: INAPP });
+      return { achats: (purchases ?? []).map(versAchat).filter((a): a is AchatNatif => !!a) };
+    },
+    async acheter({ produit, consommable }) {
+      const x = await plugin();
+      const compte = o.compteApp ? await o.compteApp() : null;
+      try {
+        const t = await x.purchaseProduct({
+          productIdentifier: produit, productType: INAPP, isConsumable: false,
+          autoAcknowledgePurchases: !consommable && o.confirmationAppareil !== false,
+          ...(compte ? { appAccountToken: compte } : {}),
+        });
+        const a = versAchat(t);
+        if (!a) return { etat: 'en-attente', produit };
+        return { etat: a.etat, produit: a.produit, jeton: a.jeton };
+      } catch (e) {
+        const m = `${(e as { code?: string }).code ?? ''} ${(e as Error)?.message ?? ''}`.toUpperCase();
+        if (/USER_CANCELED|CANCEL/.test(m)) return { etat: 'annule' };
+        if (/PURCHASE_PENDING|PENDING/.test(m)) return { etat: 'en-attente' };
+        if (/ITEM_ALREADY_OWNED|ALREADY_OWNED/.test(m)) return { etat: 'deja' };
+        return { etat: 'erreur' };
+      }
+    },
+    async consommer({ jeton }) { await (await plugin()).consumePurchase({ purchaseToken: jeton }); },
+    async addListener(_e, f) {
+      return (await plugin()).addListener('transactionUpdated', t => { const a = versAchat(t); if (a) f(a); });
+    },
   };
 }

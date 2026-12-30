@@ -16,7 +16,7 @@
 //
 // Gardé sur l'appareil (clé `cle`) : pour chaque emplacement, la révision lue en dernier et un compteur de
 // modifications pas encore envoyées ; les emplacements supprimés ici, à supprimer en ligne ; la dernière synchro.
-import { store as storeParDefaut, type Stockage } from './stockage.js';
+import { creerStockage, store as storeParDefaut, type Stockage } from './stockage.js';
 import type { Reponse } from './compte.js';
 
 interface Suivi {
@@ -148,11 +148,22 @@ export interface OptionsSauvegarde<T> {
   fusionner(ici: T, distante: T, iciPlusRecent: boolean): T;
   /** Emplacements écrits ou supprimés ici par une synchro (l'écran peut se redessiner) ; aussi réglable par `demarrer`. */
   auChangement?: (emplacements: string[]) => void;
-  /** Délai d'envoi après une modification (ms) : 4000 par défaut. */
+  /** Délai d'envoi après une modification (ms) : 4000 par défaut. Relancé à chaque modification. */
   delai?: number;
+  /**
+   * Attente maximale (ms) entre la première modification pas encore envoyée et l'envoi : des enregistrements
+   * rapprochés (toutes les secondes) ne repoussent plus l'envoi sans fin. 30000 par défaut ; 0 ou Infinity : sans limite.
+   */
+  attenteMaxMs?: number;
+  /** Où ranger le suivi : localStorage par défaut. Copie gardée par un serveur de jeu : `stockageMemoire()`. */
   stockage?: Stockage;
   /** Où écouter visibilitychange et online : globalThis par défaut (relu au démarrage). */
   evenements?: () => Pick<EventTarget, 'addEventListener'> | null;
+  /**
+   * Faux : aucun écouteur d'onglet (visibilitychange, online), pour une copie tenue par le serveur du jeu (Cogito) ;
+   * l'envoi se fait alors après `delai`, `attenteMaxMs`, ou par synchroniser(). Vrai par défaut.
+   */
+  ecouterOnglet?: boolean;
   /** Horloge (ms) : Date.now par défaut. */
   maintenant?: () => number;
 }
@@ -178,10 +189,21 @@ export interface Sauvegarde {
   oublier(): void;
 }
 
+/** Stockage en mémoire (rien n'est gardé au-delà du processus) : pour un serveur, ou un test. */
+export function stockageMemoire(depart: Record<string, string> = {}): Stockage {
+  const m = new Map<string, string>(Object.entries(depart));
+  return creerStockage(() => ({
+    getItem: (c) => m.get(c) ?? null,
+    setItem: (c, v) => void m.set(c, String(v)),
+    removeItem: (c) => void m.delete(c),
+  }));
+}
+
 export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
   const CLE = o.cle;
   const CHAMP = o.champ ?? 'partie';
   const DELAI = o.delai ?? 4000;
+  const ATTENTE_MAX = o.attenteMaxMs ?? 30_000;
   const ls = o.stockage ?? storeParDefaut;
   const now = o.maintenant ?? (() => Date.now());
   const emp = o.emplacements;
@@ -290,7 +312,10 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         const connu = d.emplacement in m.emplacements;
         const s = suivi(m, d.emplacement);
         const sale = !connu || s.local !== s.envoye;
-        if (!emp.connu(d.emplacement) || (!connu && emp.adopterHorsSuivi)) {
+        // Suivi créé par noterModification avant la toute première synchro (jamais lu ni envoyé) : l'appareil est
+        // encore neuf pour cet emplacement, il passe par adopter.
+        const jamaisSynchro = s.revision === 0 && s.envoye === 0;
+        if (!emp.connu(d.emplacement) || ((!connu || jamaisSynchro) && emp.adopterHorsSuivi)) {
           if (d.supprime) {
             // emplacement effacé ailleurs, mais une partie existe ici (un seul emplacement) : elle est remise en ligne
             if (emp.connu(d.emplacement) && emp.aEnvoyer().includes(d.emplacement)) {
@@ -399,9 +424,18 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
   }
 
   let minuteur: ReturnType<typeof setTimeout> | undefined;
+  /** Lancé à la première modification pas encore envoyée : l'envoi n'attend pas plus que ATTENTE_MAX. */
+  let minuteurMax: ReturnType<typeof setTimeout> | undefined;
+  const lancer = () => {
+    clearTimeout(minuteur);
+    clearTimeout(minuteurMax);
+    minuteur = minuteurMax = undefined;
+    void synchroniser();
+  };
   function programmer(delai = DELAI) {
     clearTimeout(minuteur);
-    minuteur = setTimeout(() => void synchroniser(), delai);
+    minuteur = setTimeout(lancer, delai);
+    if (delai > 0 && minuteurMax === undefined && ATTENTE_MAX > 0 && Number.isFinite(ATTENTE_MAX)) minuteurMax = setTimeout(lancer, ATTENTE_MAX);
   }
 
   let demarre = false;
@@ -419,6 +453,7 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
       if (auChangement) quandChange = auChangement;
       if (demarre) return void synchroniser();
       demarre = true;
+      if (o.ecouterOnglet === false) return void synchroniser();
       const cible = o.evenements ? o.evenements() : (globalThis as unknown as Pick<EventTarget, 'addEventListener'>);
       // Mise en arrière-plan : on envoie sans attendre. Retour : on relit ce que les autres appareils ont fait.
       cible?.addEventListener?.('visibilitychange', () => actif() && programmer(0));

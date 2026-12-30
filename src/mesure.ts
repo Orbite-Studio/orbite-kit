@@ -83,6 +83,23 @@ export interface OptionsMesure {
   active?: boolean;
   /** Ancienne clé de refus (« oui » = mesure coupée), reprise une fois dans cleEnvoi puis effacée (Tonnelle : <jeu>.mesureCoupee). */
   ancienneCleCoupee?: string;
+  /** Valeur de ancienneCleCoupee qui veut dire « mesure coupée » : texte exact, ou fonction. « oui » par défaut ;
+   *  « 1 » pour une clé en 0/1 (Orbitum, Corsaven). */
+  ancienneValeurCoupee?: string | ((v: string) => boolean);
+  /** Vrai : partieDebut pendant une partie en cours envoie d'abord partie_abandon (raison « nouvelle_partie »).
+   *  Faux par défaut (la partie en cours est oubliée sans rien envoyer, comme avant). */
+  abandonAuto?: boolean;
+  /** Vrai : les props données à partieDebut sont reprises dans partie_fin et partie_abandon (sous les champs du kit ;
+   *  les props de l'appel priment toujours). Faux par défaut. */
+  recopierDebut?: boolean;
+  /** session_fin : « cumul » (par défaut) envoie le temps visible total de la session à chaque mise en arrière-plan ;
+   *  « passage » envoie la durée de ce seul passage au premier plan, avec « passage: n » (1, 2, 3…). */
+  sessionFin?: 'cumul' | 'passage';
+  /** État rangé sous `cle` qui n'est pas au format du kit (pas de `premier` numérique ni de tableau `jours`) : le
+   *  convertir au lieu de repartir de zéro (Corsaven : ouvertures et secondes par jour). null : repartir de zéro.
+   *  Sans `acquisition` rendue, le joueur compte comme d'avant la mesure (source « inconnue »). Les champs de
+   *  l'ancien état restent gardés tels quels à côté. */
+  convertir?: (ancien: Record<string, unknown>) => Partial<EtatMesure> | null;
 }
 
 export class Mesure {
@@ -100,6 +117,10 @@ export class Mesure {
   /** Envoi au collecteur, et le réglage du joueur (Réglages → « Mesure d'audience anonyme »). */
   readonly envoi: Envoi;
   private debutPartie: number | null = null;
+  /** Props de partieDebut (recopierDebut). */
+  private propsDebut: Props = {};
+  /** Passages au premier plan déjà signalés par session_fin (sessionFin: 'passage'). */
+  private passages = 0;
   private visibleDepuis: number | null = null;
   private dureeSession = 0;
   readonly tampon: Evenement[] = [];
@@ -124,17 +145,59 @@ export class Mesure {
       for (const champ of Object.keys(o.reprendre ?? {})) delete reste[champ];
       this.autres = reste;
     }
-    this.etat = e && typeof e.premier === 'number' && Array.isArray(e.jours)
-      ? { premier: e.premier, jours: e.jours, parties: e.parties ?? {}, etapes, signales: e.signales ?? [], ...(e.enCours ? { enCours: e.enCours } : {}), ...(e.acquisition ? { acquisition: e.acquisition } : {}) }
-      // première ouverture : l'acquisition est calculée ici, une seule fois
-      : { premier: j, jours: [], parties: {}, signales: [], acquisition: calculerAcquisition(this.lireContexte()) };
+    const auFormat = !!e && typeof e.premier === 'number' && Array.isArray(e.jours);
+    const converti = !auFormat && e && typeof e === 'object' ? this.convertirAncien(e) : null;
+    this.etat = auFormat
+      ? { premier: e!.premier, jours: e!.jours, parties: e!.parties ?? {}, etapes, signales: e!.signales ?? [], ...(e!.enCours ? { enCours: e!.enCours } : {}), ...(e!.acquisition ? { acquisition: e!.acquisition } : {}) }
+      : converti
+        ? {
+          premier: typeof converti.premier === 'number' ? converti.premier : j,
+          jours: Array.isArray(converti.jours) ? converti.jours : [],
+          parties: converti.parties ?? {},
+          etapes: { ...etapes, ...(converti.etapes ?? {}) },
+          signales: Array.isArray(converti.signales) ? converti.signales : [],
+          ...(converti.enCours ? { enCours: converti.enCours } : {}),
+          ...(converti.acquisition ? { acquisition: converti.acquisition } : {}),
+        }
+        // première ouverture : l'acquisition est calculée ici, une seule fois
+        : { premier: j, jours: [], parties: {}, signales: [], acquisition: calculerAcquisition(this.lireContexte()) };
+    if (converti) this.sauver();
+    this.cleAttente = `${this.cle}.attente`;
+    const retenus = this.lireAttente();
     // Premier lancement de l'appli Android : les événements attendent l'Install Referrer (attendreReferrer), pour
     // partir avec la vraie source (campagne Google Ads…). Filet : envoyés quoi qu'il arrive au bout de 8 s.
+    // Gardés aussi sous <cle>.attente : une appli fermée pendant l'attente les envoie à l'ouverture suivante.
     const c = this.lireContexte();
     if (!e && c.natif && !c.ios && o.attendreReferrer !== false) {
-      this.attente = [];
+      this.attente = retenus;
+      if (retenus.length) this.garderAttente();
       setTimeout(() => this.libererAttente(), 8000);
+    } else if (retenus.length) {
+      this.attente = retenus;
+      this.libererAttente();
     }
+  }
+
+  private convertirAncien(e: Record<string, unknown>): Partial<EtatMesure> | null {
+    if (!this.o.convertir) return null;
+    try {
+      const r = this.o.convertir(e);
+      return r && typeof r === 'object' ? r : null;
+    } catch { return null; }
+  }
+
+  /** Clé des événements retenus pendant l'attente de l'Install Referrer. */
+  private readonly cleAttente: string;
+
+  private lireAttente(): Evenement[] {
+    const l = this.ls.json<unknown>(this.cleAttente, null);
+    if (!Array.isArray(l)) { if (l !== null) this.ls.remove(this.cleAttente); return []; }
+    return l.filter((x): x is Evenement => !!x && typeof x === 'object' && typeof (x as Evenement).nom === 'string'
+      && !!(x as Evenement).props && typeof (x as Evenement).props === 'object' && typeof (x as Evenement).t === 'number').slice(-50);
+  }
+
+  private garderAttente() {
+    if (this.attente) this.ls.set(this.cleAttente, JSON.stringify(this.attente.slice(-50)));
   }
 
   /** Événements retenus pendant la lecture de l'Install Referrer (null : envoi direct). */
@@ -154,6 +217,7 @@ export class Mesure {
     const retenus = this.attente;
     if (!retenus) return;
     this.attente = null;
+    this.ls.remove(this.cleAttente);
     const acq = propsAcquisition(this.etat.acquisition);
     for (const e of retenus) {
       if (e.nom === 'session' || e.nom === 'retour') {
@@ -195,10 +259,10 @@ export class Mesure {
   jour() { return jourLocal(this.now()) - this.etat.premier; }
 
   private emettre(nom: string, props: Props = {}) {
-    const e: Evenement = { nom, props: { jour: this.jour(), ...this.champsJeu(), ...props }, t: this.now() };
+    const e: Evenement = { nom, props: ordonner(this.jour(), this.champsJeu(), props), t: this.now() };
     this.tampon.push(e);
     if (this.tampon.length > 50) this.tampon.shift();
-    if (this.attente) { this.attente.push(e); return; }
+    if (this.attente) { this.attente.push(e); this.garderAttente(); return; }
     try { this.envoyer(e); } catch { /* la mesure ne doit jamais casser le jeu */ }
   }
 
@@ -240,22 +304,32 @@ export class Mesure {
     this.visibleDepuis = this.now();
   }
 
-  /** Le jeu passe au premier plan (true) ou en arrière-plan (false) : la session se mesure en temps visible. */
-  visibilite(visible: boolean) {
+  /** Le jeu passe au premier plan (true) ou en arrière-plan (false) : la session se mesure en temps visible.
+   *  En arrière-plan, session_fin part avec `props` en plus (contexte du jeu : écran, mode…), qui priment. Sa durée
+   *  suit l'option sessionFin : temps visible total de la session (« cumul », par défaut) ou de ce passage seul. */
+  visibilite(visible: boolean, props: Props = {}) {
     if (visible && this.visibleDepuis === null) this.visibleDepuis = this.now();
     if (!visible && this.visibleDepuis !== null) {
-      this.dureeSession += this.now() - this.visibleDepuis;
+      const passage = this.now() - this.visibleDepuis;
+      this.dureeSession += passage;
       this.visibleDepuis = null;
-      this.emettre('session_fin', { duree_s: Math.round(this.dureeSession / 1000) });
+      const duree: Props = this.o.sessionFin === 'passage'
+        ? { duree_s: Math.round(passage / 1000), passage: ++this.passages }
+        : { duree_s: Math.round(this.dureeSession / 1000) };
+      this.emettre('session_fin', { ...duree, ...props });
     }
   }
 
+  /** Nouvelle partie. Avec abandonAuto, une partie encore en cours est d'abord signalée par partie_abandon
+   *  (raison « nouvelle_partie »). */
   partieDebut(props: Props = {}) {
+    if (this.o.abandonAuto === true && this.debutPartie !== null) this.partieAbandon({ raison: 'nouvelle_partie' });
     const j = String(this.jour());
     this.etat.parties[j] = (this.etat.parties[j] ?? 0) + 1;
     // 14 jours gardés (parties_hier et partie_du_jour n'en lisent que deux)
     for (const k of Object.keys(this.etat.parties)) if (Number(k) < Number(j) - 14) delete this.etat.parties[k];
     this.debutPartie = this.now();
+    this.propsDebut = this.o.recopierDebut === true ? { ...props } : {};
     this.emettre('partie_debut', { partie_du_jour: this.etat.parties[j], ...props });
     this.sauver();
   }
@@ -265,17 +339,38 @@ export class Mesure {
     // sans partie en cours (déjà finie, ou jamais commencée) : rien n'est envoyé
     if (this.debutPartie === null && this.o.finSansDebut !== true) return;
     const duree = this.debutPartie !== null ? Math.round((this.now() - this.debutPartie) / 1000) : 0;
-    const duJour: Props = this.o.duJourALaFin === false ? {} : { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1 };
-    this.emettre('partie_fin', { ...duJour, [this.o.dureeAuto ?? 'duree_s']: duree, ...props });
+    this.emettre('partie_fin', this.propsFinPartie(duree, props));
     this.debutPartie = null;
+    this.propsDebut = {};
+  }
+
+  /** Partie quittée sans fin (retour au menu, nouvelle partie…) : partie_abandon avec la durée (dureeAuto), partie_du_jour
+   *  (sauf duJourALaFin: false) et `props` (raison…). Seulement si une partie est en cours ; elle ne l'est plus après :
+   *  un partieFin qui suivrait n'envoie rien (une seule fin par partie, sauf finSansDebut). */
+  partieAbandon(props: Props = {}) {
+    if (this.debutPartie === null) return;
+    const duree = Math.max(0, Math.round((this.now() - this.debutPartie) / 1000));
+    this.emettre('partie_abandon', this.propsFinPartie(duree, props));
+    this.debutPartie = null;
+    this.propsDebut = {};
+  }
+
+  private propsFinPartie(duree: number, props: Props): Props {
+    const duJour: Props = this.o.duJourALaFin === false ? {} : { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1 };
+    return { ...this.propsDebut, ...duJour, [this.o.dureeAuto ?? 'duree_s']: duree, ...props };
   }
 
   /**
    * Étape de progression, quelle qu'elle soit : type 'niveau', 'chapitre', 'monde', 'defi'… Envoie « <type>_<etat> »
    * (niveau_debut, niveau_fin, niveau_echec, niveau_abandon) avec { <type>: id, <type>_du_jour } ; à la fin, l'échec
    * ou l'abandon, la durée depuis le début de cette même étape (dureeAuto). `donnees` : champs du jeu, qui priment.
+   *
+   * `options.garder` (échec suivi de « continuer », Écluse) : l'échec part avec sa durée, mais l'étape reste en cours
+   * avec son début d'origine ; la fin (ou un nouvel échec) qui suit porte alors la durée totale. Ne pas rappeler
+   * 'debut' en continuant : ce serait une nouvelle étape (durée remise à zéro, <type>_du_jour compté de nouveau).
+   * Sans `garder` (par défaut), toute fin, échec ou abandon clôt l'étape, comme avant.
    */
-  etape(type: string, id: string | number, etat: 'debut' | 'fin' | 'echec' | 'abandon', donnees: Props = {}) {
+  etape(type: string, id: string | number, etat: 'debut' | 'fin' | 'echec' | 'abandon', donnees: Props = {}, options: { garder?: boolean } = {}) {
     const j = String(this.jour());
     const cle = `${type}:${id}`;
     const parJour = ((this.etat.etapes ??= {})[type] ??= {});
@@ -296,8 +391,10 @@ export class Mesure {
     }
     const ici = this.debuts.get(cle);
     const garde = this.etat.enCours?.[cle];
-    this.debuts.delete(cle);
-    if (garde !== undefined) { delete this.etat.enCours![cle]; this.sauver(); }
+    if (options.garder !== true) {
+      this.debuts.delete(cle);
+      if (garde !== undefined) { delete this.etat.enCours![cle]; this.sauver(); }
+    }
     const debut = ici ?? garde;
     // commencée dans une session précédente : durée depuis ce début (jeu fermé compris), signalée par reprise
     const duree = debut !== undefined
@@ -318,6 +415,17 @@ export class Mesure {
   partiesDuJour(j = this.jour()) { return this.etat.parties[String(j)] ?? 0; }
 }
 
+/** Props d'un événement : valeurs comme { jour, ...champs, ...props } (les props de l'appel priment sur les champs
+ *  du jeu, qui priment sur « jour »), mais clés du kit et de l'appel d'abord, champs du jeu ensuite : le collecteur
+ *  ne garde que 30 clés (pourCollecte), et un jeu riche en champs ne fait plus tomber ceux du kit. */
+function ordonner(jour: number, champs: Props, props: Props): Props {
+  const valeurs: Props = { jour, ...champs, ...props };
+  const out: Props = {};
+  for (const k of ['jour', ...Object.keys(props)]) out[k] = valeurs[k]!;
+  for (const k of Object.keys(champs)) if (!(k in out)) out[k] = valeurs[k]!;
+  return out;
+}
+
 /** Collecteur du studio (dépôt Orbite-Studio/mesure) : aucune IP lue ni gardée, événements effacés après 13 mois. */
 export const COLLECTE = 'https://mesure.orbitestudio.com/v1/evenements';
 
@@ -329,15 +437,29 @@ export function nettoyerMessage(m: string): string {
     .replace(/\d{6,}/g, '<n>');
 }
 
+export interface OptionsErreurs {
+  /** Erreurs envoyées par session au plus (5). */
+  max?: number;
+  /** Vrai : message tel quel (coupé à 100 caractères), sans nettoyerMessage, comme avant 0.6.0. À éviter : une adresse
+   *  avec jeton ou un e-mail dans un message partirait au collecteur. Faux par défaut. */
+  ancienFormat?: boolean;
+}
+
 /**
  * Erreurs du jeu (cinq par session au plus) : message court, fichier, ligne et version, rien sur le joueur (Tonnelle).
  * À brancher le plus tôt possible, avant les chargements. Renvoie la fonction de signalement (échec du démarrage…).
+ * Le message est nettoyé (nettoyerMessage), sauf `ancienFormat`. `ligne` est omise quand elle vaut 0 ou est inconnue
+ * (erreur de script tiers, promesse rejetée sans pile) : son absence veut dire « ligne inconnue ». Une promesse
+ * rejetée prend fichier et ligne de la première ligne de sa pile, quand il y en a une. Troisième paramètre : `max`
+ * (nombre) ou OptionsErreurs.
  */
-export function brancherErreurs(m: Pick<Mesure, 'evenement'>, version: string, max = 5): (message: string, fichier?: string, ligne?: number) => void {
+export function brancherErreurs(m: Pick<Mesure, 'evenement'>, version: string, options: number | OptionsErreurs = 5): (message: string, fichier?: string, ligne?: number) => void {
+  const o: OptionsErreurs = typeof options === 'number' ? { max: options } : options;
+  const max = o.max ?? 5;
   let n = 0;
   const erreur = (message: string, fichier = '', ligne = 0) => {
     if (n++ >= max) return;
-    const p: Props = { message: nettoyerMessage(message).slice(0, 100), fichier: fichier.split('/').pop()?.split('?')[0]?.slice(0, 60) ?? '', version };
+    const p: Props = { message: (o.ancienFormat === true ? String(message) : nettoyerMessage(message)).slice(0, 100), fichier: fichier.split('/').pop()?.split('?')[0]?.slice(0, 60) ?? '', version };
     if (ligne > 0) p.ligne = ligne;
     m.evenement('erreur', p);
   };
@@ -403,13 +525,16 @@ export interface Envoi {
  * Envoi au collecteur : CustomEvent « orbite-mesure » sur window, puis sendBeacon vers COLLECTE dans les builds (site et
  * app Android), ou vers VITE_MESURE_URL si elle est donnée ; jamais si le joueur a coupé la mesure.
  */
-export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee' | 'active' | 'plateforme'>): Envoi {
+export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee' | 'ancienneValeurCoupee' | 'active' | 'plateforme'>): Envoi {
   const ls = o.stockage ?? store;
   const CLE_ENVOI = o.cleEnvoi ?? `${o.jeu}.mesureEnvoi`;
   if (o.ancienneCleCoupee) {
     const ancien = ls.get(o.ancienneCleCoupee);
     if (ancien !== null) {
-      if (ls.get(CLE_ENVOI) === null) ls.set(CLE_ENVOI, ancien === 'oui' ? 'non' : 'oui');
+      const v = o.ancienneValeurCoupee ?? 'oui';
+      let coupee = false;
+      try { coupee = typeof v === 'function' ? v(ancien) === true : ancien === v; } catch { /* illisible : mesure laissée active */ }
+      if (ls.get(CLE_ENVOI) === null) ls.set(CLE_ENVOI, coupee ? 'non' : 'oui');
       ls.remove(o.ancienneCleCoupee);
     }
   }
@@ -454,7 +579,40 @@ export function estTwa(): boolean {
   } catch { return false; }
 }
 
-type CapacitorGlobal = { isNativePlatform?: () => boolean; getPlatform?: () => string };
+/** Adresse de la page, lue et réécrite par appliquerReferrerTwa (injectable en test). */
+export interface LieuPage {
+  lire(): string;
+  /** Remplace l'adresse sans recharger ni ajouter d'entrée à l'historique. */
+  remplacer(url: string): void;
+}
+const lieuNavigateur: LieuPage = {
+  lire: () => String(globalThis.location?.href ?? ''),
+  remplacer: (url) => { const h = (globalThis as { history?: History }).history; h?.replaceState(h.state, '', url); },
+};
+
+/**
+ * TWA (Écluse, Orbitum) : l'Install Referrer, lu par l'appli Android, arrive dans l'adresse de lancement sous `?ir=`
+ * (chaîne « utm_source=…&utm_medium=… » encodée). Le passe à fixerAcquisitionNative, puis retire `ir` de l'adresse
+ * (les autres paramètres et l'ancre restent). À appeler à l'ouverture, avant session(). Sans `ir` : rien. Ne lève
+ * jamais. Renvoie la chaîne lue ('' sans `ir`).
+ */
+export function appliquerReferrerTwa(m: Pick<Mesure, 'fixerAcquisitionNative'>, o: { param?: string; lieu?: LieuPage } = {}): string {
+  const param = o.param ?? 'ir';
+  const lieu = o.lieu ?? lieuNavigateur;
+  try {
+    const href = lieu.lire();
+    if (!href) return '';
+    const u = new URL(href);
+    if (!u.searchParams.has(param)) return '';
+    const ref = u.searchParams.get(param) ?? '';
+    try { if (ref) m.fixerAcquisitionNative(ref); } catch { /* la mesure ne doit jamais casser le jeu */ }
+    u.searchParams.delete(param);
+    try { lieu.remplacer(u.toString()); } catch { /* adresse laissée telle quelle */ }
+    return ref;
+  } catch { return ''; }
+}
+
+type CapacitorGlobal ={ isNativePlatform?: () => boolean; getPlatform?: () => string };
 const capacitor = () => (typeof window !== 'undefined' ? (window as { Capacitor?: CapacitorGlobal }).Capacitor : undefined);
 
 /** Plateforme envoyée : « android » dans l'app native, « ios » si Capacitor le dit, sinon « web » (portails compris). */
@@ -476,7 +634,8 @@ function contexteNavigateur(env: Env, portailBuild?: string): Contexte {
   const cap = capacitor();
   const natif = cap?.isNativePlatform?.() === true;
   let portail = portailDeBuild(portailBuild);
-  if (!portail) try {
+  // portail donné par le jeu (même vide, ou « h5 ») : il prime ; la détection (VITE_PLATEFORME, ?plateforme=) seulement sans
+  if (portailBuild === undefined) try {
     const p: string = detecterPlateforme(String(location.href), env.VITE_PLATEFORME as string | undefined, !!env.DEV);
     if (PORTAILS.includes(p)) portail = p;
   } catch { /* hors navigateur */ }

@@ -10,7 +10,8 @@
 //   le Royaume-Uni et la Suisse. Le joueur doit pouvoir changer d'avis : voir confidentialite().
 // - Pubs interstitielles uniquement aux pauses naturelles, jamais à l'ouverture de l'app ni pendant une partie.
 //   Les règles du profil (regles.ts) s'en chargent.
-// - Une récompense est donnée seulement sur l'événement « reward » de Google, jamais sur une erreur.
+// - Une récompense est donnée seulement sur l'événement « reward » de Google (ou, avec recompenseSurRetour, sur la
+//   récompense renvoyée par showRewardVideoAd), jamais sur une erreur.
 // - Tant que le compte AdMob n'existe pas : identifiants de TEST de Google (ci-dessous). Ne jamais cliquer sur
 //   ses propres vraies pubs.
 //
@@ -39,10 +40,13 @@ export interface PluginAdMob {
   showPrivacyOptionsForm?(): Promise<void>;
   prepareInterstitial(o: { adId: string; isTesting?: boolean }): Promise<unknown>;
   showInterstitial(): Promise<void>;
-  prepareRewardVideoAd(o: { adId: string; isTesting?: boolean }): Promise<unknown>;
+  prepareRewardVideoAd(o: { adId: string; isTesting?: boolean; ssv?: SsvAdMob }): Promise<unknown>;
   showRewardVideoAd(): Promise<unknown>;
   addListener(evenement: string, f: (info?: unknown) => void): Promise<Ecouteur> | Ecouteur;
 }
+
+/** Vérification côté serveur (SSV) : Google rappelle le serveur du jeu avec ces valeurs (user_id, custom_data). */
+export interface SsvAdMob { userId: string; customData?: string }
 
 /** Noms des événements du plugin (InterstitialAdPluginEvents et RewardAdPluginEvents). */
 export const EVT = {
@@ -64,7 +68,24 @@ export interface OptionsAdMob {
   plugin?: PluginAdMob;
   /** Délai de chargement d'une pub avant d'abandonner (ms). */
   delaiChargementMs?: number;
+  /**
+   * SSV : valeurs à donner à la prochaine pub récompensée. Lues à son chargement, puis relues avant de l'afficher : si
+   * elles ont changé (`${userId}|${customData}`), la pub est rechargée avec les nouvelles. Null : pas de SSV.
+   */
+  ssv?: () => SsvAdMob | null;
+  /**
+   * Compte aussi comme gagnée la récompense renvoyée par showRewardVideoAd() ({ type, amount }), en plus de l'événement
+   * onRewardedVideoAdReward (au cas où l'événement arriverait après la fermeture, ou pas du tout). Le plugin v8 ne
+   * résout cet appel qu'à la récompense (il le rejette à une fermeture avant la fin). Faux par défaut.
+   */
+  recompenseSurRetour?: boolean;
 }
+
+/** `{ type, amount }` renvoyé par showRewardVideoAd quand la récompense est gagnée. */
+const estRecompense = (v: unknown): boolean => {
+  const r = v as { type?: unknown; amount?: unknown } | null | undefined;
+  return !!r && typeof r === 'object' && ((typeof r.amount === 'number' && r.amount > 0) || (typeof r.type === 'string' && r.type !== ''));
+};
 
 export function admob(o: OptionsAdMob = {}): Adaptateur & { confidentialiteDispo(): boolean; confidentialite(): Promise<void> } {
   const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
@@ -78,6 +99,10 @@ export function admob(o: OptionsAdMob = {}): Adaptateur & { confidentialiteDispo
   // Pub préchargée : une promesse par format, refaite après chaque affichage.
   let interPrete: Promise<boolean> | null = null;
   let recPrete: Promise<boolean> | null = null;
+  /** SSV de la pub récompensée chargée. */
+  let recSsv = '';
+  const cleSsv = (x: SsvAdMob | null | undefined) => (x ? `${x.userId}|${x.customData ?? ''}` : '');
+  const lireSsv = (): SsvAdMob | null => { try { return o.ssv?.() ?? null; } catch { return null; } };
 
   const charger = (f: () => Promise<unknown>) => {
     const essai = f().then(() => true, () => false);
@@ -86,12 +111,18 @@ export function admob(o: OptionsAdMob = {}): Adaptateur & { confidentialiteDispo
   const precharger = () => {
     if (!p) return;
     interPrete ??= charger(() => p!.prepareInterstitial({ adId: inter, isTesting: test }));
-    recPrete ??= charger(() => p!.prepareRewardVideoAd({ adId: rec, isTesting: test }));
+    if (!recPrete) {
+      const ssv = lireSsv();
+      recSsv = cleSsv(ssv);
+      recPrete = charger(() => p!.prepareRewardVideoAd({ adId: rec, isTesting: test, ...(ssv ? { ssv } : {}) }));
+    }
   };
 
   /** Affiche une pub et attend sa fermeture. `debut` au vrai démarrage ; résout avec « récompense gagnée ». */
   async function montrer(format: 'inter' | 'rec', debut: () => void): Promise<boolean> {
     if (!p) return false;
+    // pub récompensée chargée avec d'autres valeurs SSV (ou sans) : rechargée avec les bonnes
+    if (format === 'rec' && o.ssv && cleSsv(lireSsv()) !== recSsv) { recPrete = null; precharger(); }
     const prete = format === 'inter' ? interPrete : recPrete;
     if (format === 'inter') interPrete = null; else recPrete = null;
     if (!(await (prete ?? Promise.resolve(false)))) { precharger(); return false; }
@@ -107,6 +138,7 @@ export function admob(o: OptionsAdMob = {}): Adaptateur & { confidentialiteDispo
           ecouter(echec, fin),
           ...(format === 'rec' ? [ecouter(EVT.recGagnee, () => { gagnee = true; })] : []),
         ]).then(() => (format === 'inter' ? p!.showInterstitial() : p!.showRewardVideoAd()))
+          .then((v) => { if (format === 'rec' && o.recompenseSurRetour && estRecompense(v)) gagnee = true; })
           .catch(() => fin());
       });
     } finally {

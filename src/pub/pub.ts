@@ -2,16 +2,27 @@
 // (regles.ts) décident si une pub est montrée, l'adaptateur de la plateforme l'affiche.
 
 import { peutPause, peutRecompense, REGLAGES, type EtatSession, type Moment, type Profil, type Reglage } from './regles.js';
-import { dansCapacitor, type Adaptateur, type Plateforme } from './adaptateurs/type.js';
+import { dansCapacitor, type Adaptateur, type CrochetsAdaptateur, type Plateforme } from './adaptateurs/type.js';
 import { aucune } from './adaptateurs/aucune.js';
+import type { OptionsAdMob, SsvAdMob } from './adaptateurs/admob.js';
 
-export type { Profil, Moment, Plateforme, Adaptateur };
+export type { Profil, Moment, Plateforme, Adaptateur, CrochetsAdaptateur, Reglage, OptionsAdMob, SsvAdMob };
+/** Vrai dans une app Capacitor native (Android, iOS). */
+export { dansCapacitor };
 
 /** Issue de la dernière pub demandée, pour la mesure (pub_pause, pub_recompense) :
  *  montree (vue en entier), sans_pub (aucune annonce, pas prête, règles ou régie absente), refusee (le joueur a fermé
- *  la pub récompensée avant la fin), echec (erreur de la régie, ou pub bloquée jusqu'au délai max). */
+ *  la pub récompensée avant la fin), echec (erreur de la régie, ou pub bloquée jusqu'au délai max).
+ *  Pub de pause coupée par le délai max : `montree` si elle avait démarré (`debut` appelé) avant, `echec` sinon.
+ *  Pub récompensée coupée par le délai max : toujours `echec` (pas de récompense). */
 export type ResultatPub = 'montree' | 'sans_pub' | 'refusee' | 'echec';
-export interface BilanPub { regie: Plateforme; resultat: ResultatPub }
+/** Réseau publicitaire qui a servi la pub : le nom de l'adaptateur, sauf `h5` (Google H5 Games Ads) qui est `adsense`.
+ *  Le nom de l'adaptateur reste dans `pub.plateforme`. */
+export type Regie = Exclude<Plateforme, 'h5'> | 'adsense';
+export interface BilanPub { regie: Regie; resultat: ResultatPub }
+
+/** Régie (réseau publicitaire) d'un adaptateur. */
+export const regieDe = (p: Plateforme): Regie => (p === 'h5' ? 'adsense' : p);
 
 export interface OptionsPub {
   /** Identifiant court du jeu (journalisation, clés de stockage). */
@@ -45,6 +56,9 @@ export interface OptionsPub {
    * portails seraient ignorés.
    */
   env?: Record<string, unknown>;
+  /** Réglages de l'adaptateur AdMob par défaut (par exemple `ssv` pour la vérification côté serveur). Les identifiants
+   *  donnés ici passent avant VITE_ADMOB_INTERSTITIEL et VITE_ADMOB_RECOMPENSE. */
+  admob?: OptionsAdMob;
 }
 
 export interface Pub {
@@ -95,14 +109,14 @@ export function detecterPlateforme(url: string = location.href, build: string | 
 }
 
 type Env = Record<string, string | undefined>;
-async function fabriqueParDefaut(p: Plateforme, env: Env): Promise<Adaptateur> {
+async function fabriqueParDefaut(p: Plateforme, env: Env, admob: OptionsAdMob = {}): Promise<Adaptateur> {
   // Import dynamique : seul le SDK de la plateforme réelle est inclus dans la page.
   switch (p) {
     case 'poki': return (await import('./adaptateurs/poki.js')).poki();
     case 'crazygames': return (await import('./adaptateurs/crazygames.js')).crazygames();
     case 'gamedistribution': return (await import('./adaptateurs/gamedistribution.js')).gamedistribution(env.VITE_GD_GAME_ID);
     case 'h5': return (await import('./adaptateurs/h5.js')).h5(env.VITE_ADSENSE_CLIENT, env.VITE_ADSENSE_TEST === 'on');
-    case 'admob': return (await import('./adaptateurs/admob.js')).admob({ interstitiel: env.VITE_ADMOB_INTERSTITIEL, recompense: env.VITE_ADMOB_RECOMPENSE });
+    case 'admob': return (await import('./adaptateurs/admob.js')).admob({ ...admob, interstitiel: admob.interstitiel ?? env.VITE_ADMOB_INTERSTITIEL, recompense: admob.recompense ?? env.VITE_ADMOB_RECOMPENSE });
     default: return aucune();
   }
 }
@@ -130,7 +144,7 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
 
   let ad: Adaptateur;
   try {
-    ad = await (o.fabrique ?? ((p: Plateforme) => fabriqueParDefaut(p, env)))(plateforme);
+    ad = await (o.fabrique ?? ((p: Plateforme) => fabriqueParDefaut(p, env, o.admob)))(plateforme);
     // une régie qui ne répond jamais ne bloque pas le démarrage du jeu (pas de délai pour AdMob : le formulaire de
     // consentement attend le joueur)
     const delaiInit = o.delaiInitMs ?? (ad.nom === 'admob' ? 0 : 15_000);
@@ -148,8 +162,18 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
   const delaiMaxRecompense = ad.dureeMaxMs ?? o.delaiMaxRecompenseMs ?? o.delaiMaxPubMs ?? 90_000;
 
   let tempsJeu = 0, debutPartie: number | null = null;
-  let bilan: BilanPub = { regie: ad.nom, resultat: 'sans_pub' };
+  const regie = regieDe(ad.nom);
+  let bilan: BilanPub = { regie, resultat: 'sans_pub' };
   let pubEnCours = false, dernierePause: number | null = null, derniereRecompense: number | null = null, niveaux = 0;
+
+  // Pause imposée par la régie hors de nos pubs (pub de démarrage de GameDistribution) : le jeu se tait, sans
+  // compter une pub (ni bilan, ni écart entre pubs).
+  let pauseExterne = false;
+  const crochets: CrochetsAdaptateur = {
+    pause() { if (pauseExterne || pubEnCours) return; pauseExterne = true; o.surPause(); },
+    reprise() { if (!pauseExterne) return; pauseExterne = false; o.surReprise(); },
+  };
+  try { ad.brancher?.(crochets); } catch { /* adaptateur fautif : sans pause externe */ }
 
   const etat = (): EtatSession => ({
     tempsJeuMs: tempsJeu + (debutPartie !== null ? horloge() - debutPartie : 0),
@@ -165,7 +189,7 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
   /** Encadre l'affichage : le jeu se met en pause et coupe le son quand la pub DÉMARRE vraiment
    *  (exigence CrazyGames), avec un délai max et une reprise garantie si la pause a eu lieu. */
   async function afficher<T>(f: (debut: () => void) => Promise<T>, siEchec: T, delaiMax: number,
-    issue: (r: T, demarree: boolean) => ResultatPub): Promise<T> {
+    issue: (r: T, demarree: boolean) => ResultatPub, siCoupeeDemarree: ResultatPub): Promise<T> {
     pubEnCours = true;
     let enPause = false;
     let expire = false;
@@ -174,10 +198,10 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
     let minuteur: ReturnType<typeof setTimeout> | undefined;
     try {
       const r = await Promise.race([f(debut), new Promise<T>(ok => { minuteur = setTimeout(() => { expire = true; ok(siEchec); }, delaiMax); })]);
-      bilan = { regie: ad.nom, resultat: expire ? 'echec' : issue(r, enPause) };
+      bilan = { regie, resultat: expire ? (enPause ? siCoupeeDemarree : 'echec') : issue(r, enPause) };
       return r;
     } catch {
-      bilan = { regie: ad.nom, resultat: 'echec' };
+      bilan = { regie, resultat: 'echec' };
       return siEchec;
     } finally {
       clearTimeout(minuteur);
@@ -204,11 +228,11 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
     niveauTermine() { niveaux++; },
     async pause(moment) {
       const d = peutPause(o.profil, moment, etat(), reglage, ad.frequenceGeree);
-      if (!d.ok) { log(`[pub] pause refusée (${moment}) : ${d.raison}`); bilan = { regie: ad.nom, resultat: 'sans_pub' }; return false; }
+      if (!d.ok) { log(`[pub] pause refusée (${moment}) : ${d.raison}`); bilan = { regie, resultat: 'sans_pub' }; return false; }
       dernierePause = horloge();
       niveaux = 0;
       // une pub de pause qui n'a jamais démarré : pas d'annonce (ou pas prête)
-      await afficher(debut => ad.pause(debut), undefined, delaiMaxPause, (_r, demarree) => (demarree ? 'montree' : 'sans_pub'));
+      await afficher(debut => ad.pause(debut), undefined, delaiMaxPause, (_r, demarree) => (demarree ? 'montree' : 'sans_pub'), 'montree');
       dernierePause = horloge(); // l'écart compte à partir de la fin de la pub
       return true;
     },
@@ -217,12 +241,12 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
       const d = peutRecompense(o.profil, etat(), reglage);
       if (!d.ok || ad.nom === 'aucune') {
         log(`[pub] récompensée refusée : ${!d.ok ? d.raison : 'aucune régie'}`);
-        bilan = { regie: ad.nom, resultat: 'sans_pub' };
+        bilan = { regie, resultat: 'sans_pub' };
         return false;
       }
       // vue jusqu'au bout : montrée ; démarrée sans récompense : fermée avant la fin ; jamais démarrée : pas d'annonce
       const vue = await afficher(debut => ad.recompense(debut), false, delaiMaxRecompense,
-        (r, demarree) => (r ? 'montree' : demarree ? 'refusee' : 'sans_pub'));
+        (r, demarree) => (r ? 'montree' : demarree ? 'refusee' : 'sans_pub'), 'echec');
       if (vue) derniereRecompense = horloge();
       return vue;
     },

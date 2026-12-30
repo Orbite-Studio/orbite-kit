@@ -5,7 +5,7 @@
 // 1. Au lancement, une sonde : carte graphique, taille de texture maximale, mémoire, cœurs.
 // 2. En jeu, on mesure les images par seconde pendant les animations et on s'en souvient : sous ~50 i/s en riche, on
 //    coupe les effets ; sous ~40 i/s en équilibrée, on passe en légère ; jamais pour un téléphone bridé à 30 i/s
-//    (économie d'énergie), où alléger n'y changerait rien. Si le joueur choisit sa qualité, la mesure ne touche à rien.
+//    (économie d'énergie), où alléger n'y changerait rien (ni de riche à équilibrée, ni d'équilibrée à légère). Si le joueur choisit sa qualité, la mesure ne touche à rien.
 import { store, type Stockage } from './stockage.js';
 
 export type Qualite = 'riche' | 'equilibree' | 'legere';
@@ -26,12 +26,29 @@ export const GPU_FAIBLE = /(SwiftShader|llvmpipe|softpipe|Software|Mali-4|Mali-T
  */
 export const GPU_SANS_OMBRES = /PowerVR|Imagination/i;
 
+export interface OptionsSonde {
+  /**
+   * GPU faibles propres au jeu, ajoutés à GPU_FAIBLE (même effet : qualité légère). Un texte est cherché dans le nom
+   * du GPU sans tenir compte de la casse. Exemples : /Adreno \(TM\) 5[0-9]{2}\b/ (Adreno 5xx), /Intel\(R\) HD Graphics/
+   * (anciens Intel HD Graphics).
+   */
+  gpuFaibles?: readonly (string | RegExp)[];
+}
+
+/** Le GPU est-il dans la liste du studio ou dans celle du jeu ? */
+export function gpuFaible(gpu: string, gpuFaibles: readonly (string | RegExp)[] = []): boolean {
+  if (GPU_FAIBLE.test(gpu)) return true;
+  const g = gpu.toLowerCase();
+  // search ignore lastIndex et le drapeau g : même résultat à chaque appel
+  return gpuFaibles.some((m) => (typeof m === 'string' ? m !== '' && g.includes(m.toLowerCase()) : gpu.search(m) !== -1));
+}
+
 /** Décision pure. */
-export function decider(e: EntreeSonde): Sonde {
+export function decider(e: EntreeSonde, o: OptionsSonde = {}): Sonde {
   const raisons: string[] = [];
   let niveau: Qualite = 'riche';
   if (e.textureMax < 4096) { raisons.push('texture-max'); niveau = 'legere'; }
-  if (GPU_FAIBLE.test(e.gpu)) { raisons.push('gpu'); niveau = 'legere'; }
+  if (gpuFaible(e.gpu, o.gpuFaibles)) { raisons.push('gpu'); niveau = 'legere'; }
   if (e.memoireGo !== undefined && e.memoireGo < 4) { raisons.push('memoire'); if (niveau === 'riche') niveau = 'equilibree'; }
   if (e.coeurs !== undefined && e.coeurs < 4) { raisons.push('processeur'); if (niveau === 'riche') niveau = 'equilibree'; }
   const ombres = !GPU_SANS_OMBRES.test(e.gpu);
@@ -40,7 +57,7 @@ export function decider(e: EntreeSonde): Sonde {
 }
 
 /** Sonde de l'appareil (WebGL, mémoire, cœurs). */
-export function sonder(): Sonde {
+export function sonder(o: OptionsSonde = {}): Sonde {
   let gpu = 'inconnu', textureMax = 0;
   try {
     const c = document.createElement('canvas');
@@ -53,7 +70,7 @@ export function sonder(): Sonde {
     }
   } catch { /* pas de WebGL */ }
   const nav = (typeof navigator === 'undefined' ? {} : navigator) as Navigator & { deviceMemory?: number };
-  return decider({ gpu, textureMax, memoireGo: nav.deviceMemory, coeurs: nav.hardwareConcurrency });
+  return decider({ gpu, textureMax, memoireGo: nav.deviceMemory, coeurs: nav.hardwareConcurrency }, o);
 }
 
 /** Famille du GPU, pour la mesure d'audience (jamais le nom complet de la puce). */
@@ -73,13 +90,22 @@ export const inferieure = (q: Qualite): Qualite | null => (q === 'riche' ? 'equi
 export const resolutionPour = (q: Qualite, dpr: number = (globalThis as { devicePixelRatio?: number }).devicePixelRatio || 1): number =>
   Math.min(dpr, q === 'riche' ? 4 : q === 'equilibree' ? 2.5 : 2);
 
-/** Décision pure : palier vers lequel descendre après une fenêtre d'images (durées en ms), ou null. */
-export function palierSuivant(q: Qualite, imagesMs: number[]): Qualite | null {
-  if (imagesMs.length < 20 || q === 'legere') return null;
+/** Durée médiane d'une image (ms) ; NaN sans image. */
+const mediane = (imagesMs: readonly number[]): number => {
+  const s = [...imagesMs].sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)]! : NaN;
+};
+
+/**
+ * Décision pure : palier vers lequel descendre après une fenêtre d'images (durées en ms), ou null. Un téléphone bridé
+ * à 30 i/s (économie d'énergie) ne descend d'aucun palier : alléger n'y changerait rien.
+ */
+export function palierSuivant(q: Qualite, imagesMs: number[], imagesMin = 20): Qualite | null {
+  if (imagesMs.length < imagesMin || q === 'legere') return null;
   const s = [...imagesMs].sort((a, b) => a - b), at = (k: number) => s[Math.min(s.length - 1, Math.floor(s.length * k))]!;
   const med = at(0.5);
-  if (q === 'riche') return med > 20 ? 'equilibree' : null;
   const bride30 = Math.abs(at(0.2) - 1000 / 30) < 4 && Math.abs(at(0.8) - 1000 / 30) < 4;
+  if (q === 'riche') return med > 20 && !bride30 ? 'equilibree' : null;
   return med > 25 && !bride30 ? 'legere' : null;
 }
 
@@ -91,6 +117,26 @@ export interface OptionsQualite {
   stockage?: Stockage;
   /** Recherche de l'URL, pour ?qualite=… en essai. */
   recherche?: () => string;
+  /** GPU faibles propres au jeu, pour sonder() (voir OptionsSonde). */
+  gpuFaibles?: readonly (string | RegExp)[];
+}
+
+export interface OptionsMesure {
+  /** Durée d'une fenêtre de mesure (2000 ms). */
+  fenetreMs?: number;
+  /** Temps d'images ignoré au début, et après reinitialiser() (0 ms) : chargement, première animation. */
+  ignorerDebutMs?: number;
+  /** Sous ce nombre d'images dans une fenêtre, l'appareil est jugé trop lent (20). */
+  imagesMin?: number;
+}
+
+export interface MesureImages {
+  /** Durée de la dernière image (ms), à appeler à chaque image d'animation. */
+  image(dtMs: number): void;
+  /** Repart de zéro (changement de scène, retour au premier plan) : fenêtre, fenêtres lentes, début ignoré. */
+  reinitialiser(): void;
+  /** Images par seconde médianes de la dernière fenêtre complète, null avant la première. */
+  fps(): number | null;
 }
 
 export interface ReglageQualite {
@@ -102,8 +148,12 @@ export interface ReglageQualite {
   effective(s: Sonde): Qualite;
   /** La mesure a constaté que ce niveau suffit. */
   retenirLent(q: Qualite): void;
+  /** Qualité retenue par la mesure (clé <prefixe>.qualiteMesuree), null si aucune. */
+  plafond(): Qualite | null;
+  /** Sonde de l'appareil, avec les gpuFaibles du jeu. */
+  sonder(): Sonde;
   /** Mesure des images par seconde ; `surLent` après deux fenêtres d'environ 2 s trop lentes. */
-  mesure(surLent: () => void, qualite: () => Qualite): { image(dtMs: number): void };
+  mesure(surLent: () => void, qualite: () => Qualite, o?: OptionsMesure): MesureImages;
 }
 
 export function creerQualite(o: OptionsQualite): ReglageQualite {
@@ -123,20 +173,28 @@ export function creerQualite(o: OptionsQualite): ReglageQualite {
       return estQualite(max) && RANG[max] < RANG[s.niveau] ? max : s.niveau;
     },
     retenirLent: (q) => { ls.set(CLE, q); },
-    mesure(surLent, qualite) {
-      let t = 0, images: number[] = [], lentes = 0;
+    plafond() { const v = ls.get(CLE); return estQualite(v) ? v : null; },
+    sonder: () => sonder({ gpuFaibles: o.gpuFaibles }),
+    mesure(surLent, qualite, om = {}) {
+      const fenetre = om.fenetreMs ?? 2000, ignorer = om.ignorerDebutMs ?? 0, imagesMin = om.imagesMin ?? 20;
+      let t = 0, images: number[] = [], lentes = 0, ignore = 0, dernier: number | null = null;
       return {
         image(dtMs) {
           if (dtMs > 250 || choisie() !== 'auto') return;
+          if (ignore < ignorer) { ignore += dtMs; return; }
           t += dtMs; images.push(dtMs);
-          if (t < 2000) return;
+          if (t < fenetre) return;
           // moins de 20 images en 2 s (moins de 10 images/s) : trop lent, palierSuivant ne sait pas conclure
           const q = qualite();
-          const lent = images.length < 20 ? q !== 'legere' : !!palierSuivant(q, images);
+          const med = mediane(images);
+          dernier = med > 0 ? 1000 / med : null;
+          const lent = images.length < imagesMin ? q !== 'legere' : !!palierSuivant(q, images, imagesMin);
           t = 0; images = [];
           lentes = lent ? lentes + 1 : 0;
           if (lentes >= 2) { lentes = 0; surLent(); }
         },
+        reinitialiser() { t = 0; images = []; lentes = 0; ignore = 0; dernier = null; },
+        fps: () => dernier,
       };
     },
   };

@@ -29,6 +29,17 @@ export interface Adaptateur {
   confidentialiteDispo?(): boolean;
   /** Ouvre le formulaire de confidentialité de la régie. */
   confidentialite?(): Promise<void>;
+  /** Appelé par pub.ts une fois l'init finie : crochets pour une pause imposée par la régie hors de nos pubs. */
+  brancher?(crochets: CrochetsAdaptateur): void;
+}
+
+/**
+ * Pause imposée par la régie en dehors des pubs demandées par le jeu (pub de démarrage de GameDistribution) : le jeu
+ * se met en pause et coupe le son (surPause), puis reprend (surReprise). Ce n'est pas compté comme une de nos pubs.
+ */
+export interface CrochetsAdaptateur {
+  pause(): void;
+  reprise(): void;
 }
 
 /** Charge un script externe une seule fois. */

@@ -195,12 +195,16 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
     return { ok: r.ok, statut: r.status, corps: (await r.json().catch(() => ({}))) as Record<string, unknown> };
   }
 
-  /** Appel avec le jeton d'appareil ; jeton refusé (401) ou appareil délié (404) : lien oublié, `null`. */
+  /**
+   * Appel avec le jeton d'appareil. Lien oublié (`null`) seulement quand le site dit que l'appareil n'est plus relié
+   * (deviceFromRequest du site) : 401 (jeton_invalide : jeton inconnu ou révoqué), ou 404 `lien_revoque` / `compte_inconnu`
+   * (partie déliée, compte supprimé). Un 404 de route (`introuvable`, ancien site) ou sans corps JSON (proxy) ne délie pas.
+   */
   async function appelRelie(route: string, init: { method?: string; corps?: unknown } = {}): Promise<Reponse | null> {
     const l = lien();
     if (!l) throw new Error('non relié');
     const r = await appel(route, { ...init, jeton: l.jeton });
-    if (r.statut === 401 || r.statut === 404) {
+    if (r.statut === 401 || (r.statut === 404 && (r.corps.error === 'lien_revoque' || r.corps.error === 'compte_inconnu'))) {
       oublier();
       return null;
     }
@@ -250,10 +254,13 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
         l.nettoyer(l.pathname);
       }
       const attendu = ls.json<{ etat?: string; verificateur?: string; t?: number } | null>(o.cles.retour, null);
-      ls.remove(o.cles.retour);
       const code = p.get('code') ?? '';
       const etat = p.get('etat') ?? '';
-      if (!code || !etat || !attendu?.verificateur || etat !== attendu.etat || !(now() - (attendu.t ?? 0) < DUREE_RETOUR))
+      const perime = !(now() - (attendu?.t ?? 0) < DUREE_RETOUR);
+      // Le rattachement en cours n'est consommé que par le retour qui porte son état (ou s'il a expiré) : un second
+      // ?orbite=retour, ou un retour égaré, ne l'efface pas.
+      if ((attendu && etat && etat === attendu.etat) || perime) ls.remove(o.cles.retour);
+      if (!code || !etat || !attendu?.verificateur || etat !== attendu.etat || perime)
         return { ok: false, raison: 'etat' };
       const r = await appel(R.echanger, { corps: { jeu: o.jeu, code, verificateur: attendu.verificateur, joueur: appareil(), nom: o.nom } }).catch(() => null);
       const c = r?.corps ?? {};

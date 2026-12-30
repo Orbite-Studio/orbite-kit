@@ -37,6 +37,9 @@ sont intégrés au build par Vite, donc le Dockerfile ne change pas.
 
 ## Utiliser
 
+Chaque module a d'autres options que celles montrées ici ; celles ajoutées en 0.6.0 sont listées dans MIGRATION.md
+(0.5.0 → 0.6.0, points 18 à 20) et décrites dans les commentaires du code.
+
 ### stockage
 
 ```ts
@@ -264,6 +267,11 @@ const pub = await initPub({ jeu: 'tuileau', profil: 'casual', surPause, surRepri
 ```
 
 ### serveur (dans `server/` du jeu)
+
+La clé du compte de service (`GOOGLE_PLAY_COMPTE_SERVICE`) peut être le JSON ou le chemin d'un fichier monté ; elle est
+lue au premier achat et relue tant qu'elle manque. Au démarrage, `await verifier.annoncer()` écrit « achats réels :
+vérifiés » ou « achats réels : fermés (raison) ». Aussi : `verifier.lire`, `consommer`, `rembourses`, `jetonAcces`,
+`confirmationBloquante`, contrôle du compte (`jetonCompteApp`) : voir MIGRATION.md, 0.5.0 → 0.6.0, points 19 et 20.
 
 ```js
 import { creerVerificateur, repondreVerification, enTetesCors } from 'orbite-kit/serveur';

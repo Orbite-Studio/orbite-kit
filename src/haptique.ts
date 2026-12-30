@@ -34,7 +34,15 @@ const vibrerParDefaut = (m: Motif) => {
   try { (globalThis.navigator as Navigator | undefined)?.vibrate?.(m); } catch { /* */ }
 };
 
+/** Noms réservés à l'API : un motif ainsi nommé l'écraserait. */
+const RESERVES: readonly string[] = ['actif', 'regler', 'vibrer'];
+
+/** Lève une erreur si un motif porte le nom d'une méthode (actif, regler, vibrer). */
 export function creerHaptique<N extends string>(o: OptionsHaptique<N>): Haptique<N> {
+  const pris = Object.keys(o.motifs).filter((n) => RESERVES.includes(n));
+  if (pris.length) {
+    throw new Error(`orbite-kit/haptique : motif « ${pris.join(' », « ')} » interdit, ce nom est déjà une méthode (actif, regler, vibrer). Renommez-le.`);
+  }
   const ls = o.stockage ?? store;
   let actif = o.cle ? ls.get(o.cle) !== 'non' : true;
   const brut = o.vibrer ?? vibrerParDefaut;

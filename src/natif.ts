@@ -15,10 +15,16 @@ import type { CompteOrbite, RetourV3 } from './compte-v3.js';
 /** Fonction qui charge un plugin : une promesse (import dynamique), ou le plugin lui-même. */
 export type Chargeur<T> = () => Promise<T> | T;
 
-/** Le même objet, sans `then` : une promesse peut se résoudre avec lui (plugin Capacitor, proxy « thenable »). */
+/**
+ * Le même objet, sans `then` : une promesse peut se résoudre avec lui (plugin Capacitor, proxy « thenable »). Une
+ * propriété figée (non configurable et non modifiable, objet gelé) est rendue telle quelle, `then` compris : un Proxy
+ * qui rendrait autre chose lèverait une erreur (invariant des Proxy).
+ */
 export function sansThen<T extends object>(p: T): T {
   return new Proxy(p, {
     get(t, k) {
+      const d = Reflect.getOwnPropertyDescriptor(t, k);
+      if (d && !d.configurable && ('value' in d ? !d.writable : d.get === undefined)) return Reflect.get(t, k);
       if (k === 'then') return undefined;
       const v = Reflect.get(t, k) as unknown;
       return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
@@ -35,13 +41,13 @@ export function pluginDe<M, K extends keyof M>(importer: () => Promise<M>, nom: 
 const BLOQUE_MS = 10_000;
 
 /** Charge un plugin, qu'il soit rendu directement ou par une promesse ; erreur claire s'il ne vient jamais. */
-async function charge<T>(f: Chargeur<T>): Promise<T> {
+async function charge<T>(f: Chargeur<T>, delaiMs = BLOQUE_MS): Promise<T> {
   const r = f();
   if (!(r instanceof Promise)) return (r && typeof r === 'object' ? sansThen(r as object) : r) as T;
   let t: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([r, new Promise<never>((_, non) => {
-      t = setTimeout(() => non(new Error('orbite-kit/natif : le plugin ne se charge pas. Un plugin Capacitor rendu dans une promesse la bloque : utilisez pluginDe(…) ou sansThen(…).')), BLOQUE_MS);
+      t = setTimeout(() => non(new Error('orbite-kit/natif : le plugin ne se charge pas. Un plugin Capacitor rendu dans une promesse la bloque : utilisez pluginDe(…) ou sansThen(…).')), delaiMs);
     })]);
   } finally { clearTimeout(t); }
 }
@@ -104,6 +110,10 @@ export function creerAvis(o: OptionsAvis) {
      * Après une réussite (écran de fin affiché, jamais pendant une partie) : demande l'avis si les règles le
      * permettent, et envoie « note_demandee ». Vrai si la demande est partie. Règlement Google Play : aucune
      * récompense contre une note, aucune question préalable qui trierait les joueurs.
+     *
+     * La version et la date sont retenues dès l'appel, avant même le chargement du plugin : Google ne dit ni si la
+     * fenêtre s'est affichée ni si un avis a été laissé, et un plugin absent ou hors ligne ne doit pas faire
+     * redemander à chaque réussite. Une demande ratée compte donc comme faite pour cette version.
      */
     proposer(version: string, mesurer?: Mesurer, props: Record<string, string | number | boolean> = {}, delaiMs = 1500): boolean {
       if (!disponible()) return false;
@@ -146,6 +156,27 @@ export function horaire(heure: number, minute: number): { hour: number; minute: 
   return { hour: borne(heure, 23), minute: borne(minute, 59) };
 }
 
+/** Autorisation des notifications (Android 13+ : fenêtre du système). Vrai si accordée ; jamais d'erreur. */
+async function autoriserNotifications(disponible: () => boolean, charger: () => Promise<PluginNotifications>): Promise<boolean> {
+  if (!disponible()) return false;
+  try {
+    const n = await charger();
+    let { display } = await n.checkPermissions();
+    if (display === 'prompt' || display === 'prompt-with-rationale') ({ display } = await n.requestPermissions());
+    return display === 'granted';
+  } catch { return false; }
+}
+
+/** Crée le canal Android une fois (erreur ignorée). */
+function canalUneFois(o: { canal: string; nomCanal: string }): (n: PluginNotifications) => Promise<void> {
+  let cree = false;
+  return async (n) => {
+    if (cree) return;
+    await n.createChannel({ id: o.canal, name: o.nomCanal, importance: 3, visibility: 1 }).catch(() => undefined);
+    cree = true;
+  };
+}
+
 /**
  * Rappel quotidien par notification locale, programmée sur le téléphone (rien ne part d'un serveur). Alarme inexacte :
  * pas de permission d'alarme exacte à déclarer.
@@ -153,28 +184,17 @@ export function horaire(heure: number, minute: number): { hour: number; minute: 
 export function creerRappel(o: OptionsRappel) {
   const disponible = o.disponible ?? estNatif;
   const charger = memo(o.charger);
-  let canalCree = false;
+  const canal = canalUneFois(o);
   return {
     disponible,
     /** Demande l'autorisation (Android 13+ : fenêtre du système). Vrai si accordée. */
-    async autoriser(): Promise<boolean> {
-      if (!disponible()) return false;
-      try {
-        const n = await charger();
-        let { display } = await n.checkPermissions();
-        if (display === 'prompt' || display === 'prompt-with-rationale') ({ display } = await n.requestPermissions());
-        return display === 'granted';
-      } catch { return false; }
-    },
+    autoriser: (): Promise<boolean> => autoriserNotifications(disponible, charger),
     /** Programme le rappel tous les jours à heure:minute (heure du téléphone). Remplace le précédent. */
     async programmer(heure: number, minute: number, titre: string, texte: string): Promise<void> {
       if (!disponible()) return;
       try {
         const n = await charger();
-        if (!canalCree) {
-          await n.createChannel({ id: o.canal, name: o.nomCanal, importance: 3, visibility: 1 }).catch(() => undefined);
-          canalCree = true;
-        }
+        await canal(n);
         await n.cancel({ notifications: [{ id: o.id }] }).catch(() => undefined);
         await n.schedule({
           notifications: [{
@@ -188,6 +208,60 @@ export function creerRappel(o: OptionsRappel) {
     async annuler(): Promise<void> {
       if (!disponible()) return;
       try { await (await charger()).cancel({ notifications: [{ id: o.id }] }); } catch { /* */ }
+    },
+  };
+}
+
+export interface OptionsRappels extends Omit<OptionsRappel, 'id'> {
+  /** Identifiant du premier rappel (7100) ; les suivants : base + 1, base + 2… */
+  base?: number;
+  /** Nombre de rappels au plus (3) : au-delà, la liste est coupée. */
+  max?: number;
+  maintenant?: () => number;
+}
+
+/** Un rappel ponctuel : quand (Date ou ms), textes, et données rendues au jeu quand le joueur touche la notification. */
+export interface RappelPonctuel { quand: Date | number; titre: string; texte: string; donnees?: Record<string, unknown> }
+
+/**
+ * Plusieurs rappels ponctuels (par exemple jusqu'à 3 par jour), chacun une seule fois, à l'heure donnée. Programmer
+ * une liste annule la précédente (identifiants base à base + max - 1). Les moments passés sont sautés.
+ */
+export function creerRappels(o: OptionsRappels) {
+  const disponible = o.disponible ?? estNatif;
+  const charger = memo(o.charger);
+  const canal = canalUneFois(o);
+  const base = o.base ?? 7100, max = Math.max(0, Math.floor(o.max ?? 3));
+  const now = o.maintenant ?? (() => Date.now());
+  const tous = () => Array.from({ length: max }, (_, i) => ({ id: base + i }));
+  return {
+    disponible,
+    /** Demande l'autorisation (Android 13+ : fenêtre du système). Vrai si accordée. */
+    autoriser: (): Promise<boolean> => autoriserNotifications(disponible, charger),
+    /** Remplace les rappels programmés par cette liste. Ne lève jamais d'erreur. */
+    async programmer(liste: readonly RappelPonctuel[]): Promise<void> {
+      if (!disponible()) return;
+      try {
+        const n = await charger();
+        await canal(n);
+        await n.cancel({ notifications: tous() }).catch(() => undefined);
+        const t = now();
+        const notifications = liste
+          .map((r) => ({ r, at: r.quand instanceof Date ? r.quand.getTime() : Number(r.quand) }))
+          .filter((x) => Number.isFinite(x.at) && x.at > t)
+          .slice(0, max)
+          .map(({ r, at }, i) => ({
+            id: base + i, title: r.titre, body: r.texte, channelId: o.canal,
+            ...(o.icone ? { smallIcon: o.icone } : {}),
+            ...(r.donnees ? { extra: r.donnees } : {}),
+            schedule: { at: new Date(at), allowWhileIdle: false },
+          }));
+        if (notifications.length) await n.schedule({ notifications });
+      } catch { /* autorisation refusée ou plugin absent : pas de rappel */ }
+    },
+    async annuler(): Promise<void> {
+      if (!disponible()) return;
+      try { await (await charger()).cancel({ notifications: tous() }); } catch { /* */ }
     },
   };
 }
@@ -256,11 +330,13 @@ export interface PluginReferrer { lire(): Promise<{ referrer?: string }> }
 export async function lireInstallReferrer(o: { charger: Chargeur<PluginReferrer>; delaiMs?: number; disponible?: () => boolean }): Promise<string> {
   try {
     if (!(o.disponible ?? estAndroid)()) return '';
-    const p = await charge(o.charger);
-    return await Promise.race([
-      p.lire().then((r) => r.referrer ?? '').catch(() => ''),
-      new Promise<string>((ok) => setTimeout(() => ok(''), o.delaiMs ?? 3500)),
-    ]);
+    const delai = o.delaiMs ?? 3500;
+    // le délai couvre le chargement du plugin et la lecture
+    const lecture = (async () => (await (await charge(o.charger, delai)).lire()).referrer ?? '')().catch(() => '');
+    let t: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([lecture, new Promise<string>((ok) => { t = setTimeout(() => ok(''), delai); })]);
+    } finally { clearTimeout(t); }
   } catch { return ''; }
 }
 
@@ -312,7 +388,8 @@ export interface InfoMaj {
   availableVersionCode?: string;
 }
 export interface RefusMaj { code: string; quand: number }
-export type DecisionMaj = 'rien' | 'flexible' | 'immediate' | 'redemarrer';
+/** telechargement : une mise à jour flexible se télécharge déjà (session précédente) ; « Redémarrer » viendra à la fin. */
+export type DecisionMaj = 'rien' | 'flexible' | 'immediate' | 'redemarrer' | 'telechargement';
 
 export interface TextesMaj {
   /** « Une mise à jour est disponible. » */ dispo: string;
@@ -325,7 +402,7 @@ export interface TextesMaj {
 /** Priorité Google Play (inAppUpdatePriority, réglée par l'API Play Developer) à partir de laquelle on bloque. */
 export const PRIORITE_CRITIQUE = 5;
 // valeurs des énumérations du plugin (AppUpdateAvailability, FlexibleUpdateInstallStatus, AppUpdateResultCode)
-const DISPONIBLE = 2, EN_COURS = 3, TELECHARGEE = 11, ACCEPTE = 0;
+const DISPONIBLE = 2, EN_COURS = 3, EN_ATTENTE = 1, TELECHARGEMENT = 2, TELECHARGEE = 11, ACCEPTE = 0;
 
 /** Règle pure : que faire au lancement, selon Google Play ? « Plus tard » n'est pas redemandé avant `repitJours`. */
 export function decisionMaj(i: InfoMaj, refus: RefusMaj | null, maintenant = Date.now(), repitJours = 3): DecisionMaj {
@@ -334,6 +411,7 @@ export function decisionMaj(i: InfoMaj, refus: RefusMaj | null, maintenant = Dat
   if (i.updateAvailability === EN_COURS) return critique ? 'immediate' : 'rien';
   if (i.updateAvailability !== DISPONIBLE) return 'rien';
   if (critique) return 'immediate';
+  if (i.installStatus === EN_ATTENTE || i.installStatus === TELECHARGEMENT) return 'telechargement';
   if (!i.flexibleUpdateAllowed) return 'rien';
   if (refus && refus.code === String(i.availableVersionCode ?? '') && maintenant - refus.quand < repitJours * JOUR_MS) return 'rien';
   return 'flexible';
@@ -359,8 +437,15 @@ const attendreCalme = (calme: Calme): Promise<void> => new Promise((ok) => {
   const t = setInterval(() => { if (estCalme(calme)) { clearInterval(t); ok(); } }, 1000);
 });
 
-/** Bandeau non bloquant en haut de l'écran ; vrai si le joueur touche le bouton principal. Caché pendant une partie. */
+/** Fermeture du bandeau affiché : un nouveau bandeau le ferme (réponse « non »), sans promesse en suspens. */
+let fermerBandeau: ((v: boolean) => void) | null = null;
+
+/**
+ * Bandeau non bloquant en haut de l'écran ; vrai si le joueur touche le bouton principal. Caché pendant une partie.
+ * Un bandeau remplacé par un autre se résout à faux.
+ */
 function bandeau(texte: string, oui: string, non: string, calme: Calme): Promise<boolean> {
+  fermerBandeau?.(false);
   return new Promise((resoudre) => {
     if (!document.getElementById('orbite-maj-style')) {
       const s = document.createElement('style');
@@ -383,7 +468,14 @@ function bandeau(texte: string, oui: string, non: string, calme: Calme): Promise
     choix.append(bNon, bOui);
     b.append(span, choix);
     const suivre = setInterval(() => { b.style.display = estCalme(calme) ? '' : 'none'; }, 500);
-    const fermer = (v: boolean) => { clearInterval(suivre); b.remove(); resoudre(v); };
+    let ferme = false;
+    const fermer = (v: boolean) => {
+      if (ferme) return;
+      ferme = true;
+      if (fermerBandeau === fermer) fermerBandeau = null;
+      clearInterval(suivre); b.remove(); resoudre(v);
+    };
+    fermerBandeau = fermer;
     bOui.addEventListener('click', (e) => { e.stopPropagation(); fermer(true); });
     bNon.addEventListener('click', (e) => { e.stopPropagation(); fermer(false); });
     document.body.appendChild(b);
@@ -419,6 +511,8 @@ export function creerMiseAJour(o: OptionsMaj) {
   const cle = o.cle ?? 'orbite.maj.refus';
   const demander = o.demander ?? bandeau;
   let lance = false;
+  /** Une seule invitation « Redémarrer » à la fois (l'état DOWNLOADED peut arriver plusieurs fois). */
+  let invite = false;
   return {
     disponible,
     /** À appeler une fois, quelques secondes après le démarrage. Ne lève jamais d'erreur. */
@@ -430,14 +524,22 @@ export function creerMiseAJour(o: OptionsMaj) {
       try {
         const maj = await charge(o.charger);
         const redemarrer = async () => {
-          await attendreCalme(calme);
-          if (await demander(o.textes.prete, o.textes.redemarrer, o.textes.plusTard, calme)) await maj.completeFlexibleUpdate();
+          if (invite) return;
+          invite = true;
+          try {
+            await attendreCalme(calme);
+            if (await demander(o.textes.prete, o.textes.redemarrer, o.textes.plusTard, calme)) await maj.completeFlexibleUpdate();
+          } finally { invite = false; }
         };
+        const ecouter = () => maj.addListener('onFlexibleUpdateStateChange', (s) => {
+          if (s.installStatus === TELECHARGEE) void redemarrer().catch(() => undefined);
+        });
         const info = await maj.getAppUpdateInfo();
         const code = String(info.availableVersionCode ?? '');
         const d = decisionMaj(info, ls.json<RefusMaj | null>(cle, null), Date.now(), o.repitJours ?? 3);
         if (d === 'rien') return d;
         if (d === 'redemarrer') { await redemarrer(); return d; }
+        if (d === 'telechargement') { await ecouter(); return d; }
         await attendreCalme(calme);
         if (d === 'immediate') {
           mesurer('maj_proposee', { mode: 'immediat', code, priorite: info.updatePriority ?? 0 });
@@ -447,9 +549,7 @@ export function creerMiseAJour(o: OptionsMaj) {
         }
         mesurer('maj_proposee', { mode: 'flexible', code, priorite: info.updatePriority ?? 0 });
         if (!(await demander(o.textes.dispo, o.textes.installer, o.textes.plusTard, calme))) { ls.ecrireJson(cle, { code, quand: Date.now() }); return d; }
-        await maj.addListener('onFlexibleUpdateStateChange', (s) => {
-          if (s.installStatus === TELECHARGEE) void redemarrer().catch(() => undefined);
-        });
+        await ecouter();
         const r = await maj.startFlexibleUpdate(); // fenêtre de confirmation de Google, puis téléchargement
         if (r.code === ACCEPTE) mesurer('maj_acceptee', { mode: 'flexible', code });
         else ls.ecrireJson(cle, { code, quand: Date.now() });

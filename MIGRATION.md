@@ -162,6 +162,58 @@ en option ; voici ce que chaque jeu peut retirer de son code.
     orbite-kit dans `dependencies` et non `devDependencies`).
 17. **Hasard** : `melanger` mélange toujours la liste elle-même (suites inchangées). `copieMelangee` laisse l'original.
 
+18. **Changements de comportement à vérifier** (corrections, actives sans rien changer) :
+    - **mesure :** l'ordre des champs change dans chaque événement (ceux du kit et de l'appel d'abord, puis `champs`) : les
+      champs du kit ne sont plus perdus au-delà de 30. Un `portail` donné par le jeu (même `''` ou `'h5'`) prime :
+      `?plateforme=` ne le remplace plus (ne pas passer `portail` pour garder la détection). Les événements gardés pendant
+      l'attente de l'Install Referrer sont conservés (`<cle>.attente`) et envoyés au lancement suivant si l'appli a été tuée.
+    - **pub :** `bilan().regie` vaut `'adsense'` (et non `'h5'`) sur le web ; le nom de l'adaptateur reste dans
+      `pub.plateforme`. Une pub de pause coupée par le délai maximum compte `montree` si elle avait démarré, sinon `echec`.
+    - **qualité :** un téléphone bridé à 30 images/s ne descend plus de `riche` à `equilibree`.
+    - **mise à jour :** nouvelle décision `'telechargement'` (téléchargement flexible déjà en cours) ; un `switch` exhaustif
+      sur `DecisionMaj` doit l'ajouter. Un seul « Redémarrer » à la fois.
+    - **compte-v3 / compte :** un 404 de route (`introuvable`, ou sans JSON) ne délie plus l'appareil ; seuls 401 et 404
+      `lien_revoque` / `compte_inconnu` le font. Le rattachement en cours n'est oublié que par un retour au bon `etat`.
+    - **serveur :** une clé Play qui ne commence pas par `{` est lue comme un chemin de fichier. La clé est lue au premier
+      usage et relue (au plus toutes les 30 s) tant qu'elle manque.
+    - **haptique :** un motif nommé `actif`, `regler` ou `vibrer` lève une erreur à la création.
+19. **Nouveau, au choix des jeux :**
+    - **mesure :** `appliquerReferrerTwa(m)` (paramètre `?ir=` de la TWA, avant `session()`) ; `ancienneValeurCoupee: '1'`
+      (ancienne clé 0/1) ; `etape(type, id, 'echec', donnees, { garder: true })` puis `'fin'` pour une étape continuée
+      (Écluse) ; `partieAbandon(props)` et `abandonAuto: true` ; `recopierDebut: true` (champs de `partie_debut` dans
+      `partie_fin`) ; `sessionFin: 'passage'` et `visibilite(false, props)` ; `convertir: (ancien) => etat` pour reprendre
+      un ancien état de mesure (Corsaven) ; `brancherErreurs(m, version, { max, ancienFormat })`.
+    - **natif :** `creerRappels({ charger, canal, nomCanal, base: 7100, max: 3 }).programmer([{ quand, titre, texte }])`
+      (plusieurs rappels ponctuels, Corsaven).
+    - **hasard :** `graineJava(texte)` et `hasardDuJour(jeu, jour, { graine: graineJava })` (Cogito, mêmes défis) ;
+      `creerRng(etat)` à état sauvegardable (`.etat`), même suite que `hasard(etat)`. `ponderer` compte un poids NaN ou
+      négatif comme 0.
+    - **qualité :** `gpuFaibles: ['Adreno (TM) 5', /Intel.*HD Graphics/]` ; `mesure(surLent, q, { fenetreMs, ignorerDebutMs,
+      imagesMin })` avec `fps()` et `reinitialiser()` ; `plafond()` (qualité retenue par la mesure).
+    - **achats :** `creditServeur: true` (le serveur du jeu crédite et consomme ; il doit accepter deux fois le même jeton
+      sans créditer deux fois) ; `pluginNativePurchases(charger, { compteApp })` pour @capgo/native-purchases (Corsaven) ;
+      `verificateurServeur(url, fetch, { corps, entetes })`.
+    - **serveur :** `verifier.lire`, `verifier.consommer`, `verifier.rembourses({ debut })` (achats annulés et remboursés),
+      `verifier.jetonAcces()`, `confirmationBloquante: true` (Cogito : Google rembourse un achat non confirmé sous 3 jours),
+      `verifier(produit, jeton, fetch, { compte: await jetonCompteApp(jeu, joueur) })` (achat d'un autre compte refusé :
+      `autre-compte`), `lireFichier`. Au démarrage du serveur : `await verifier.annoncer()` écrit « achats réels :
+      vérifiés » ou « achats réels : fermés (raison) ».
+    - **pub :** `admob: { ssv: () => ({ userId, customData }) }` (vérification serveur des récompenses, Corsaven) ;
+      `recompenseSurRetour: true` (récompense aussi lue au retour de `showRewardVideoAd`, conseillé avec le plugin 8.5+) ;
+      GameDistribution : la pub de lancement de GD met maintenant le jeu en pause (`surPause` / `surReprise`). Exports :
+      `dansCapacitor`, `regieDe`, types `CrochetsAdaptateur`, `Reglage`, `OptionsAdMob`, `SsvAdMob`, `Regie`.
+    - **sauvegarde :** `attenteMaxMs` (30 s par défaut : un envoi au plus tard 30 s après la première modification) ;
+      `ecouterOnglet: false` et `stockageMemoire()` pour une copie tenue par le serveur du jeu (Cogito).
+20. **Clé Play en production** (serveur du jeu) :
+    - `GOOGLE_PLAY_COMPTE_SERVICE` peut être le JSON ou le chemin d'un fichier monté. Un fichier monté doit être lisible
+      par l'utilisateur du conteneur : avec un secret en 0440 root:root et un processus en uid 1000, mettre
+      `securityContext: { fsGroup: 1000 }` sur le pod (sinon `EACCES`, Corsaven).
+    - Après l'ajout de la clé dans Scaleway : attendre la synchro de l'ExternalSecret (jusqu'à 1 h, ou la forcer avec
+      l'annotation `force-sync`), puis redémarrer le pod si la clé est une variable d'environnement. Un fichier monté est
+      relu sans redémarrage.
+    - Appeler `verifier.annoncer()` au démarrage : la ligne « achats réels : fermés (cle-absente) » dans les journaux dit
+      tout de suite pourquoi les achats sont fermés.
+
 **Corrigé par l'audit (rien à faire dans les jeux, sinon une vérification) :**
 - **achats :** un 400 `{ ok: false }` du serveur du jeu (jeton mal formé, produit inconnu) compte comme un refus, plus
   comme une panne. Un achat fait pendant la restauration du démarrage n'est plus retiré.
