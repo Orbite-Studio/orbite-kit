@@ -3,13 +3,21 @@
 Un paquet que chaque jeu installe, au lieu de recopier ses fichiers d'un jeu à l'autre. Conception et choix de
 distribution : [CONCEPTION.md](CONCEPTION.md) (validée le 30/12/2026).
 
-| Module | Version 0.1.0 | Rôle |
+| Module | Depuis | Rôle |
 |---|---|---|
-| `orbite-kit/stockage` | ✅ | `localStorage` / `sessionStorage` sans exception (navigation privée, iframes, stockage plein) |
-| `orbite-kit/compte` | ✅ | Lien avec le compte Orbite : identifiant d'appareil, aller-retour vers orbitestudio.com, droits, déliaison |
-| `orbite-kit/compte-v3` | 0.2.0, pas encore publiée | Compte Orbite **contrat v3** : le jeu parle directement à orbitestudio.com (PKCE, jeton d'appareil), sans serveur relais |
-| `orbite-kit/sauvegarde` | ✅ | Sauvegarde en ligne sur le compte Orbite : révisions, envoi différé, conflits 409, fusion, suppressions |
-| `serveur`, `mesure`, `pub`, `achats` | à venir | voir CONCEPTION.md |
+| `orbite-kit/stockage` | 0.1.0 | `localStorage` / `sessionStorage` sans exception (navigation privée, iframes, stockage plein) |
+| `orbite-kit/compte` | 0.1.0 | Compte Orbite, contrat v1 (serveur relais du jeu) ; reste pour les appareils de Plume pas encore passés en v3 |
+| `orbite-kit/compte-v3` | 0.2.0 | Compte Orbite **contrat v3** : le jeu parle directement à orbitestudio.com (PKCE, jeton d'appareil) |
+| `orbite-kit/sauvegarde` | 0.1.0 | Sauvegarde en ligne sur le compte Orbite : révisions, envoi différé, conflits 409, fusion, suppressions |
+| `orbite-kit/plateforme` | 0.3.0 | Application Capacitor (Android, iOS) ou navigateur, sans dépendre de `@capacitor/core` |
+| `orbite-kit/hasard` | 0.3.0 | Hasard déterministe (mêmes suites que les jeux), mélange, tirage pondéré, jour local, défi du jour |
+| `orbite-kit/haptique` | 0.3.0 | Vibrations : motifs communs, moments nommés par le jeu, réglage retenu |
+| `orbite-kit/qualite` | 0.3.0 | Qualité graphique automatique : sonde, mesure des images/s, choix du joueur, ombres coupées sur PowerVR |
+| `orbite-kit/natif` | 0.3.0 | App Android : demande d'avis Google Play, rappel quotidien (notification locale), retour d'App Link du compte v3 |
+| `orbite-kit/achats` | 0.3.0 | Achats Google Play : catalogue du jeu, vérification serveur, hors ligne, consommables livrés une fois, mode test |
+| `orbite-kit/mesure` | 0.3.0 | Mesure d'audience : sessions, retours J1–J30, acquisition (utm, Google Ads, Install Referrer), refus du joueur |
+| `orbite-kit/pub` | 0.3.0 | La brique pub (ex-`orbite-pub` 0.1.2) : Poki, CrazyGames, GameDistribution, H5, AdMob, règles du studio |
+| `serveur` | à venir | vérification des achats Google Play côté serveur (`server/achats.mjs` des jeux) |
 
 Aucune dépendance d'exécution. Aucun état gardé au niveau des modules : tout vit dans les objets créés par le jeu,
 et le stockage, `fetch` et `location` sont relus à chaque appel. Les tests d'un jeu peuvent donc les remplacer
@@ -103,6 +111,84 @@ compte.surDelie(() => sauvegarde.oublier());      // conseillé pour un nouveau 
 Contrat côté site : « Sauvegardes » dans `site/deploy/README-licences.md`. L'API du jeu relaie
 `/api/orbite/sauvegardes`, `/ecrire` et `/supprimer` (pour l'instant, voir `server/orbite.mjs` de Plume & Pixel ; ce
 sera le module `serveur`).
+
+### plateforme, hasard, haptique, qualite
+
+```ts
+import { estAndroid } from 'orbite-kit/plateforme';
+import { hasardDuJour, melanger, jourLocal } from 'orbite-kit/hasard';       // mêmes suites que src/core/rng.ts
+import { creerHaptique, MOTIFS } from 'orbite-kit/haptique';
+import { creerQualite, sonder, resolutionPour } from 'orbite-kit/qualite';
+
+export const haptique = creerHaptique({ motifs: { tuile: MOTIFS.toucher, trio: MOTIFS.reussite, fin: MOTIFS.fin }, cle: 'tuileau.vibrations' });
+const qualite = creerQualite({ prefixe: 'tuileau' });                        // mêmes clés qu'avant : rien n'est perdu
+const niveau = qualite.effective(sonder());
+const fps = qualite.mesure(() => { qualite.retenirLent(niveau === 'riche' ? 'equilibree' : 'legere'); }, () => niveau);
+app.ticker.add((t) => fps.image(t.deltaMS));
+```
+
+### natif (application Android)
+
+Le kit ne dépend d'aucun plugin : le jeu passe la fonction qui charge le sien, pour qu'il ne soit chargé que dans
+l'application.
+
+```ts
+import { creerAvis, creerRappel, ecouterRetourApp } from 'orbite-kit/natif';
+
+export const avis = creerAvis({ charger: () => import('@capacitor-community/in-app-review').then((m) => m.InAppReview) });
+export const rappel = creerRappel({ charger: () => import('@capacitor/local-notifications').then((m) => m.LocalNotifications),
+  id: 4301, canal: 'defi-du-jour', nomCanal: 'Défi du jour', icone: 'ic_stat_tuileau' });
+
+// Compte Orbite v3 dans l'application : retour vers https://<site>/ (App Link, assetlinks.json sur le site du jeu)
+void ecouterRetourApp({ compte, charger: () => import('@capacitor/app').then((m) => m.App), surRetour: (r) => afficher(r) });
+```
+
+`compte.terminerRetour(url)` accepte aussi directement l'adresse reçue par l'App Link.
+
+### achats
+
+```ts
+import { creerBoutique, estModeTest, verificateurServeur, type PluginAchats } from 'orbite-kit/achats';
+import { registerPlugin } from '@capacitor/core';
+
+const PRODUITS = {
+  tuileau_complet: { type: 'definitif', avantages: ['complet', 'sansPub'] },
+  tuileau_pieces_s: { type: 'consommable', pieces: 400 },
+} as const;
+const test = estModeTest(import.meta.env, location.search);
+const android = !test && estAndroid();
+export const boutique = creerBoutique({
+  prefixe: 'tuileau', produits: PRODUITS, test, stockage: localStorage,
+  natif: android ? registerPlugin<PluginAchats>('AchatsPlay') : null,
+  verifier: android ? verificateurServeur('https://tuileau.orbitestudio.com/api/achats/verifier') : null,
+  prixTest: { tuileau_complet: '4,99 € (test)' },
+});
+boutique.avantage('sansPub');
+```
+
+Mêmes clés de stockage qu'avant (`<prefixe>.achats`, `.livres`, `.verifies`) : les achats déjà faits restent.
+
+### mesure
+
+```ts
+import { Mesure } from 'orbite-kit/mesure';
+export const mesure = new Mesure({ jeu: 'tuileau', env: import.meta.env });   // état gardé sous tuileau.mesure
+mesure.session();
+mesure.partieDebut({ niveau: 12 });
+mesure.envoi.regler(false);                                                // Réglages → « Mesure d'audience anonyme »
+```
+
+Un jeu qui avait d'autres clés les donne : `cle`, `cleEnvoi`.
+
+### pub
+
+La brique `orbite-pub` (0.1.2) vit désormais ici : ne plus la recopier dans `src/pub/`. Seule différence : passer
+`env: import.meta.env` (Vite ne remplace pas toujours `import.meta.env` dans un paquet installé).
+
+```ts
+import { initPub } from 'orbite-kit/pub';
+const pub = await initPub({ jeu: 'tuileau', profil: 'casual', surPause, surReprise, sansPub: () => boutique.avantage('sansPub'), env: import.meta.env });
+```
 
 ## Développer
 

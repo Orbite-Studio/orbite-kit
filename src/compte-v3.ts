@@ -88,7 +88,11 @@ export interface CompteOrbite {
   /** Part sur orbitestudio.com pour relier cet appareil (retour ici avec un code). */
   relier(): Promise<void>;
   /** Au démarrage : termine un rattachement revenant d'orbitestudio.com ; null s'il n'y en a pas. */
-  terminerRetour(): Promise<RetourV3 | null>;
+  /**
+   * Termine le rattachement au retour d'orbitestudio.com. Sans argument : l'adresse de la page (web). Dans une app
+   * Capacitor : l'adresse reçue par l'App Link (événement appUrlOpen, voir orbite-kit/natif).
+   */
+  terminerRetour(url?: string): Promise<RetourV3 | null>;
   droits(): Promise<DroitsV3>;
   /** Le jeton est-il encore valable (GET /api/v2/appareil) ? Révoqué : lien oublié ici. */
   verifier(): Promise<'ok' | 'aucun' | 'revoque' | 'injoignable'>;
@@ -208,11 +212,17 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
       l.assign(`${ORBITE}${R.lier}?${q}`);
     },
 
-    async terminerRetour() {
-      const l = lieu();
-      const p = new URLSearchParams(l.search);
-      if (p.get('orbite') !== 'retour') return null;
-      l.nettoyer(l.pathname);
+    async terminerRetour(url?: string) {
+      let p: URLSearchParams;
+      if (url !== undefined) {
+        try { p = new URL(url).searchParams; } catch { return null; }
+        if (p.get('orbite') !== 'retour') return null;
+      } else {
+        const l = lieu();
+        p = new URLSearchParams(l.search);
+        if (p.get('orbite') !== 'retour') return null;
+        l.nettoyer(l.pathname);
+      }
       const attendu = ls.json<{ etat?: string; verificateur?: string; t?: number } | null>(o.cles.retour, null);
       ls.remove(o.cles.retour);
       const code = p.get('code') ?? '';

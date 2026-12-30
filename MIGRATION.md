@@ -84,3 +84,14 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   (packs de pièces d'Écluse et de Tuileau) restent à porter en v3.
 - **`sauvegarde` dans un jeu à une seule partie :** un emplacement `principal`. `adopter` écrit la partie en ligne et
   renvoie `repris`. `supprimer` renvoie `false`.
+- **`hasard` :** `src/core/rng.ts` → `orbite-kit/hasard`. Mêmes noms (`graineDe`, `hasard`, `entier`, `melanger`) et
+  mêmes suites : niveaux générés et défis du jour inchangés. Foodiedrawl (`makeRng`) et Guinguelune (état dans la
+  sauvegarde) gardent leur version.
+- **`qualite` :** `creerQualite({ prefixe: '<jeu>' })` reprend les clés `<jeu>.qualiteMesuree` et `<jeu>.qualiteChoisie`.
+  Corsaven garde la sienne (plancher et signature propres).
+- **`haptique` :** les moments du jeu deviennent `motifs` ; `setHaptique(v)` → `haptique.regler(v)`.
+- **`natif`, `achats` :** catalogue `PRODUITS` du jeu passé à `creerBoutique` ; `avantage('sansPub')` remplace la
+  fonction du jeu. Le plugin natif `AchatsPlay` et `server/achats.mjs` restent dans le jeu.
+- **`mesure` :** les événements propres au jeu passent par `mesure.evenement(nom, props)`.
+- **`pub` :** supprimer `src/pub/`, importer `orbite-kit/pub`, ajouter `env: import.meta.env`.
+

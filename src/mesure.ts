@@ -1,0 +1,406 @@
+// Mesure d'audience et de rétention des jeux du studio (reprise de Palissandre, la plus complète, sur le modèle d'Interligne) :
+//   - « session » à chaque ouverture (nouveau joueur ou non, jours actifs, parties de la veille) ;
+//   - « retour » à J1, J3, J7, J14 et J30, envoyé une seule fois par joueur ;
+//   - acquisition (source, support, campagne, google_ads) jointe à « session » et à « retour » ; « session » porte
+//     aussi premiere_du_jour (joueurs actifs par jour), langue, tactile et portail ;
+//   - « session_fin » : temps passé jeu visible (envoyé quand l'onglet passe en arrière-plan) ;
+//   - « partie_debut » / « partie_fin » (niveau, mode, résultat, ampleur, durée, taux d'erreur), « abandon » ;
+//   - et les gestes qui comptent : « conseil », « analyse », « videau », « tuto », « achat », « pub_recompense »…
+// Le jour 0 est celui de la première ouverture du jeu sur l'appareil (jour local).
+// Envoi : aucun service tiers. Chaque événement est émis en CustomEvent « orbite-mesure » sur window, gardé dans un
+// petit tampon, et envoyé par sendBeacon au collecteur du studio (COLLECTE) dans les builds (site et app Android), ou à
+// VITE_MESURE_URL si elle est donnée ; jamais si le joueur a coupé la mesure dans les Réglages. Avant l'envoi, noms et
+// clés sont mis en [a-z0-9_] (pourCollecte) : sinon le collecteur écarte l'événement.
+import { detecterPlateforme } from './pub/pub.js';
+import { store, type Stockage } from './stockage.js';
+
+type Env = Record<string, unknown>;
+const META = (): Env | undefined => (import.meta as { env?: Env }).env;
+const JOUR = 86_400_000;
+/** Jours de retour signalés (« retour.j »), une seule fois chacun. */
+export const RETOURS = [1, 3, 7, 14, 30];
+
+export interface EtatMesure {
+  premier: number;
+  /** Jours (relatifs à `premier`) où le jeu a été ouvert, 60 au plus. */
+  jours: number[];
+  /** Parties commencées par jour relatif. */
+  parties: Record<string, number>;
+  signales: number[];
+  /** D'où vient le joueur (absent pour un joueur d'avant cette mesure). */
+  acquisition?: Acquisition;
+}
+
+export type Props = Record<string, string | number | boolean>;
+export interface Evenement { nom: string; props: Props; t: number }
+
+export const jourLocal = (ms: number) => Math.floor((ms - new Date(ms).getTimezoneOffset() * 60_000) / JOUR);
+
+export interface OptionsMesure {
+  /** Identifiant du jeu envoyé au collecteur, et préfixe des clés (<jeu>.mesure, <jeu>.mesureEnvoi). */
+  jeu: string;
+  /** Variables de build du jeu : passer import.meta.env (VITE_MESURE_URL, PROD, DEV, VITE_PLATEFORME). */
+  env?: Env;
+  stockage?: Stockage;
+  /** Clé de l'état de mesure, si le jeu en avait une autre que <jeu>.mesure. */
+  cle?: string;
+  /** Clé du refus de la mesure, si le jeu en avait une autre que <jeu>.mesureEnvoi. */
+  cleEnvoi?: string;
+  now?: () => number;
+  /** Envoi (par défaut : creerEnvoi(options).envoyer). */
+  envoyer?: (e: Evenement) => void;
+  contexte?: () => Contexte;
+}
+
+export class Mesure {
+  private etat: EtatMesure;
+  private readonly now: () => number;
+  private readonly envoyer: (e: Evenement) => void;
+  private readonly contexte: () => Contexte;
+  private readonly ls: Stockage;
+  private readonly cle: string;
+  /** Envoi au collecteur, et le réglage du joueur (Réglages → « Mesure d'audience anonyme »). */
+  readonly envoi: Envoi;
+  private debutPartie: number | null = null;
+  private visibleDepuis: number | null = null;
+  private dureeSession = 0;
+  readonly tampon: Evenement[] = [];
+
+  constructor(o: OptionsMesure) {
+    this.ls = o.stockage ?? store;
+    this.cle = o.cle ?? `${o.jeu}.mesure`;
+    this.now = o.now ?? (() => Date.now());
+    this.envoi = creerEnvoi(o);
+    this.envoyer = o.envoyer ?? this.envoi.envoyer;
+    this.contexte = o.contexte ?? (() => contexteNavigateur(o.env ?? META() ?? {}));
+    const j = jourLocal(this.now());
+    const e = this.ls.json<EtatMesure | null>(this.cle, null);
+    this.etat = e && typeof e.premier === 'number' && Array.isArray(e.jours)
+      ? { premier: e.premier, jours: e.jours, parties: e.parties ?? {}, signales: e.signales ?? [], ...(e.acquisition ? { acquisition: e.acquisition } : {}) }
+      // première ouverture : l'acquisition est calculée ici, une seule fois
+      : { premier: j, jours: [], parties: {}, signales: [], acquisition: calculerAcquisition(this.lireContexte()) };
+    // Premier lancement de l'appli Android : les événements attendent l'Install Referrer (attendreReferrer), pour
+    // partir avec la vraie source (campagne Google Ads…). Filet : envoyés quoi qu'il arrive au bout de 8 s.
+    const c = this.lireContexte();
+    if (!e && c.natif && !c.ios) {
+      this.attente = [];
+      setTimeout(() => this.libererAttente(), 8000);
+    }
+  }
+
+  /** Événements retenus pendant la lecture de l'Install Referrer (null : envoi direct). */
+  private attente: Evenement[] | null = null;
+
+  /** Appli Android, premier lancement : lit l'Install Referrer (`lire`, qui ne doit pas dépasser quelques secondes),
+   *  précise la source, puis envoie les événements retenus. Sans effet ailleurs (web, joueur déjà connu). */
+  async attendreReferrer(lire: () => Promise<string>) {
+    if (!this.attente) return;
+    let ref = '';
+    try { ref = await lire(); } catch { /* referrer illisible : la source reste « play » */ }
+    this.fixerAcquisitionNative(ref);
+    this.libererAttente();
+  }
+
+  private libererAttente() {
+    const retenus = this.attente;
+    if (!retenus) return;
+    this.attente = null;
+    const acq = propsAcquisition(this.etat.acquisition);
+    for (const e of retenus) {
+      if (e.nom === 'session' || e.nom === 'retour') {
+        const { source: _s, support: _m, campagne: _c, google_ads: _g, ...reste } = e.props;
+        e.props = { ...reste, ...acq };
+      }
+      try { this.envoyer(e); } catch { /* la mesure ne doit jamais casser le jeu */ }
+    }
+  }
+
+  private lireContexte(): Contexte {
+    try { return this.contexte(); } catch { return { url: '', referrer: '', portail: '', natif: false, ios: false, langue: '', tactile: false }; }
+  }
+
+  acquisition(): Acquisition | undefined { return this.etat.acquisition; }
+
+  /** App Android (Capacitor) : chaîne du Play Install Referrer (« utm_source=…&utm_medium=… »), lue par le plugin natif
+   *  InstallReferrer (src/natif/referrer.ts) au premier lancement. Ne change l'acquisition que si la source vaut encore
+   *  « play ». Installation naturelle (« utm_source=google-play » sans gclid) : la source reste « play ». Clic Google Ads
+   *  (gclid, gbraid ou wbraid ; utm_source absent, « google » ou « google-play ») : « google_ads », comme sur le web.
+   *  Jamais la valeur du gclid. Retourne vrai si elle a changé. */
+  fixerAcquisitionNative(ref: string): boolean {
+    const a = this.etat.acquisition;
+    if (!a || a.source !== 'play' || !ref) return false;
+    const q = new URLSearchParams(ref.replace(/^\?/, ''));
+    const google_ads = CLES_GOOGLE_ADS.some(k => q.has(k));
+    let source = texte(q.get('utm_source'), 40).toLowerCase();
+    if (!google_ads && source === 'google-play') return false;
+    if (google_ads && (!source || source === 'google' || source === 'google-play')) source = 'google_ads';
+    if (!source) return false;
+    this.etat.acquisition = {
+      ...a, source, support: texte(q.get('utm_medium')), campagne: texte(q.get('utm_campaign')),
+      contenu: texte(q.get('utm_content')), google_ads,
+    };
+    this.sauver();
+    return true;
+  }
+
+  jour() { return jourLocal(this.now()) - this.etat.premier; }
+
+  private emettre(nom: string, props: Props = {}) {
+    const e: Evenement = { nom, props: { jour: this.jour(), ...props }, t: this.now() };
+    this.tampon.push(e);
+    if (this.tampon.length > 50) this.tampon.shift();
+    if (this.attente) { this.attente.push(e); return; }
+    try { this.envoyer(e); } catch { /* la mesure ne doit jamais casser le jeu */ }
+  }
+
+  private sauver() { this.ls.set(this.cle, JSON.stringify(this.etat)); }
+
+  /** À l'ouverture du jeu. */
+  session(props: Props = {}) {
+    const j = this.jour();
+    const nouveau = !this.etat.jours.length;
+    const premiere_du_jour = !this.etat.jours.includes(j);
+    if (premiere_du_jour) {
+      this.etat.jours.push(j);
+      if (this.etat.jours.length > 60) this.etat.jours.shift();
+    }
+    const c = this.lireContexte();
+    const acq = propsAcquisition(this.etat.acquisition);
+    this.emettre('session', {
+      nouveau, premiere_du_jour, jours_actifs: this.etat.jours.length, parties_hier: this.etat.parties[String(j - 1)] ?? 0,
+      ...acq, ...(c.langue ? { langue: c.langue } : {}), tactile: c.tactile, portail: portailDe(c), ...props,
+    });
+    // jour exact (relatif à la première ouverture), indépendant de `jours` : J30 reste juste même avec 60 jours gardés
+    for (const r of RETOURS) {
+      if (j === r && !this.etat.signales.includes(r)) {
+        this.etat.signales.push(r);
+        this.emettre('retour', { j: r, ...acq });
+      }
+    }
+    this.sauver();
+    this.visibleDepuis = this.now();
+  }
+
+  /** Le jeu passe au premier plan (true) ou en arrière-plan (false) : la session se mesure en temps visible. */
+  visibilite(visible: boolean) {
+    if (visible && this.visibleDepuis === null) this.visibleDepuis = this.now();
+    if (!visible && this.visibleDepuis !== null) {
+      this.dureeSession += this.now() - this.visibleDepuis;
+      this.visibleDepuis = null;
+      this.emettre('session_fin', { duree_s: Math.round(this.dureeSession / 1000) });
+    }
+  }
+
+  partieDebut(props: Props = {}) {
+    const j = String(this.jour());
+    this.etat.parties[j] = (this.etat.parties[j] ?? 0) + 1;
+    this.debutPartie = this.now();
+    this.emettre('partie_debut', { partie_du_jour: this.etat.parties[j], ...props });
+    this.sauver();
+  }
+
+  partieFin(props: Props = {}) {
+    const duree = this.debutPartie !== null ? Math.round((this.now() - this.debutPartie) / 1000) : 0;
+    this.emettre('partie_fin', { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1, duree_s: duree, ...props });
+    this.debutPartie = null;
+  }
+
+  evenement(nom: string, props: Props = {}) { this.emettre(nom, props); }
+
+  revenu(j: number) { return this.etat.jours.includes(j); }
+  partiesDuJour(j = this.jour()) { return this.etat.parties[String(j)] ?? 0; }
+}
+
+/** Collecteur du studio (dépôt Orbite-Studio/mesure) : aucune IP lue ni gardée, événements effacés après 13 mois. */
+export const COLLECTE = 'https://mesure.orbitestudio.com/v1/evenements';
+
+/** Le collecteur écarte tout événement dont le nom ou une clé sort de [a-z0-9_] (40 car.) ou dont une valeur n'est pas
+ *  simple : clés mises en snake_case, textes coupés à 100 caractères, valeurs composées ou non finies écartées. */
+const cleCollecte = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40);
+export function pourCollecte(e: Evenement): Evenement {
+  const props: Props = {};
+  for (const [k, v] of Object.entries(e.props as Record<string, unknown>).slice(0, 30)) {
+    if (typeof v === 'string') props[cleCollecte(k)] = v.slice(0, 100);
+    else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) props[cleCollecte(k)] = v;
+  }
+  return { nom: cleCollecte(e.nom), props, t: e.t };
+}
+
+/** Session de test (captures, vidéos, robots, appareils du studio) : ses événements partent avec « test: true », que les
+ *  tableaux Grafana masquent par défaut. Vrai si le navigateur est piloté (navigator.webdriver), si l'adresse porte
+ *  ?test=1 (l'appareil reste alors marqué par localStorage « orbite-test », que ?test=0 efface) ou si l'appareil est
+ *  déjà marqué. Sans navigateur (tests unitaires) : faux. */
+export const CLE_TEST = 'orbite-test';
+export function estSessionTest(page: () => { webdriver: boolean; url: string } = pageNavigateur, ls: Stockage = store): boolean {
+  try {
+    const { webdriver, url } = page();
+    const t = parametres(url).get('test');
+    if (t === '1') ls.set(CLE_TEST, '1');
+    else if (t === '0') ls.remove(CLE_TEST);
+    return webdriver === true || t === '1' || ls.get(CLE_TEST) === '1';
+  } catch { return false; }
+}
+function pageNavigateur() {
+  if (typeof window === 'undefined') return { webdriver: false, url: '' };
+  return {
+    webdriver: typeof navigator !== 'undefined' && navigator.webdriver === true,
+    url: typeof location !== 'undefined' ? String(location.href ?? '') : '',
+  };
+}
+/** Ajoute « test: true » aux props d'un événement déjà mis au format du collecteur (30 clés au plus, comme lui). */
+export function marquerTest(e: Evenement, test: boolean): Evenement {
+  if (!test) return e;
+  const props: Props = Object.fromEntries(Object.entries(e.props ?? {}).filter(([k]) => k !== 'test').slice(0, 29));
+  return { ...e, props: { ...props, test: true } };
+}
+export interface Envoi {
+  envoyer(e: Evenement): void;
+  /** Le joueur n'a pas coupé la mesure. */
+  actif(): boolean;
+  /** Réglage « Mesure d'audience anonyme » : appliqué tout de suite et mémorisé sur l'appareil. */
+  regler(v: boolean): void;
+}
+
+/**
+ * Envoi au collecteur : CustomEvent « orbite-mesure » sur window, puis sendBeacon vers COLLECTE dans les builds (site et
+ * app Android), ou vers VITE_MESURE_URL si elle est donnée ; jamais si le joueur a coupé la mesure.
+ */
+export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi'>): Envoi {
+  const ls = o.stockage ?? store;
+  const CLE_ENVOI = o.cleEnvoi ?? `${o.jeu}.mesureEnvoi`;
+  let actif = ls.get(CLE_ENVOI) !== 'non';
+  /** Évaluée une seule fois, au premier envoi (dès l'ouverture du jeu). */
+  let sessionTest: boolean | undefined;
+  return {
+    actif: () => actif,
+    regler(v) { actif = v; ls.set(CLE_ENVOI, v ? 'oui' : 'non'); },
+    envoyer(e) {
+      if (typeof window === 'undefined') return;
+      window.dispatchEvent(new CustomEvent('orbite-mesure', { detail: e }));
+      const env = o.env ?? META() ?? {};
+      const url = (env.VITE_MESURE_URL as string | undefined) ?? (env.PROD ? COLLECTE : undefined);
+      if (actif && url && typeof navigator !== 'undefined' && navigator.sendBeacon) {
+        sessionTest ??= estSessionTest(pageNavigateur, ls);
+        // aucun identifiant de joueur ni d'appareil : seulement le jeu, la plateforme et l'événement
+        navigator.sendBeacon(url, JSON.stringify({ jeu: o.jeu, plateforme: plateformeEnvoi(), ...marquerTest(pourCollecte(e), sessionTest) }));
+      }
+      if (env.DEV) console.debug('[mesure]', e.nom, e.props);
+    },
+  };
+}
+
+type CapacitorGlobal = { isNativePlatform?: () => boolean; getPlatform?: () => string };
+const capacitor = () => (typeof window !== 'undefined' ? (window as { Capacitor?: CapacitorGlobal }).Capacitor : undefined);
+
+/** Plateforme envoyée : « android » dans l'app native, « ios » si Capacitor le dit, sinon « web » (portails compris). */
+function plateformeEnvoi(): 'web' | 'android' | 'ios' {
+  const cap = capacitor();
+  if (cap?.isNativePlatform?.() !== true) return 'web';
+  return cap.getPlatform?.() === 'ios' ? 'ios' : 'android';
+}
+
+/** Portails de jeux reconnus par la détection de la couche pub (VITE_PLATEFORME). */
+const PORTAILS = ['crazygames', 'gamedistribution', 'poki', 'playgama'];
+
+function contexteNavigateur(env: Env): Contexte {
+  const cap = capacitor();
+  const natif = cap?.isNativePlatform?.() === true;
+  let portail = '';
+  try {
+    const p: string = detecterPlateforme(String(location.href), env.VITE_PLATEFORME as string | undefined, !!env.DEV);
+    if (PORTAILS.includes(p)) portail = p;
+  } catch { /* hors navigateur */ }
+  return {
+    url: typeof location !== 'undefined' ? String(location.href ?? '') : '',
+    referrer: typeof document !== 'undefined' ? String(document.referrer ?? '') : '',
+    portail,
+    natif,
+    ios: natif && cap?.getPlatform?.() === 'ios',
+    langue: typeof navigator !== 'undefined' ? (navigator.language ?? '').slice(0, 2).toLowerCase() : '',
+    tactile: typeof navigator !== 'undefined' && (navigator.maxTouchPoints ?? 0) > 0,
+  };
+}
+
+// ———————————————————————————————————————— acquisition et contexte de session
+// D'où vient le joueur, calculé une seule fois à la toute première ouverture (état de mesure absent) et gardé dans
+// l'état de mesure : utm_source, sinon google_ads (gclid / gbraid / wbraid, dont on ne garde que la présence), sinon le
+// portail, sinon « play » (app Android : Capacitor natif, ou TWA ouverte par android-app:// ou ?source=twa), sinon le
+// domaine du site d'origine (referrer externe), sinon « direct ». Aucun identifiant : seulement des noms de sources.
+
+export interface Acquisition {
+  source: string;
+  support: string;
+  campagne: string;
+  contenu: string;
+  /** Lien d'une campagne Google Ads (présence d'un gclid, gbraid ou wbraid ; jamais sa valeur). */
+  google_ads: boolean;
+  /** Domaine du site d'origine (referrer externe), même s'il y a des utm. */
+  referent: string;
+}
+
+/** Ce que la mesure lit de la page (injectable en test). */
+export interface Contexte {
+  url: string;
+  referrer: string;
+  /** Portail de jeux (crazygames, gamedistribution, poki, playgama…), vide sinon. */
+  portail: string;
+  /** Application native (Capacitor). */
+  natif: boolean;
+  ios: boolean;
+  langue: string;
+  tactile: boolean;
+}
+
+const CLES_GOOGLE_ADS = ['gclid', 'gbraid', 'wbraid'];
+const texte = (v: string | null | undefined, n = 100) => (v ?? '').trim().slice(0, n);
+const domaineDe = (u: string) => {
+  try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+};
+const parametres = (url: string) => {
+  try { return new URL(url).searchParams; } catch { return new URLSearchParams(); }
+};
+
+/** Application Android : Capacitor natif, ou TWA (ouverte par android-app://… ou avec ?source=twa). */
+export const estAppAndroid = (c: Pick<Contexte, 'url' | 'referrer' | 'natif' | 'ios'>) =>
+  (c.natif && !c.ios) || c.referrer.startsWith('android-app://') || parametres(c.url).get('source') === 'twa';
+/** Magasin de l'application : « play » (Android), « app_store » (iOS), vide sur le web. */
+const magasin = (c: Contexte) => (c.natif && c.ios ? 'app_store' : estAppAndroid(c) ? 'play' : '');
+
+/** Domaine du referrer s'il est externe (ni le domaine du jeu, ni orbitestudio.com, ni une app Android), sinon ''. */
+export function referentExterne(referrer: string, url: string): string {
+  if (!referrer || !/^https?:/i.test(referrer)) return '';
+  const d = domaineDe(referrer), jeu = domaineDe(url);
+  if (!d || d === jeu || d === 'orbitestudio.com' || d.endsWith('.orbitestudio.com')) return '';
+  return d;
+}
+
+export function calculerAcquisition(c: Contexte): Acquisition {
+  const q = parametres(c.url);
+  const google_ads = CLES_GOOGLE_ADS.some(k => q.has(k));
+  const referent = referentExterne(c.referrer, c.url);
+  const utm = texte(q.get('utm_source'), 40).toLowerCase();
+  // clic Google Ads tagué utm_source=google : source « google_ads », comme dans l'appli Android (Install Referrer)
+  const source = (google_ads && /^google$/i.test(utm) ? '' : utm) || (google_ads ? 'google_ads' : '') || c.portail || magasin(c) || referent || 'direct';
+  return {
+    source: source.toLowerCase().slice(0, 40),
+    support: texte(q.get('utm_medium')),
+    campagne: texte(q.get('utm_campaign')),
+    contenu: texte(q.get('utm_content')),
+    google_ads,
+    referent,
+  };
+}
+
+/** Props jointes à « session » et à « retour » : source, support, campagne (et google_ads s'il est vrai), sans les
+ *  valeurs vides. Un joueur d'avant la mesure de l'acquisition : source « inconnue ». */
+export function propsAcquisition(a: Acquisition | undefined): Props {
+  if (!a) return { source: 'inconnue' };
+  const p: Props = { source: a.source || 'inconnue' };
+  if (a.support) p.support = a.support;
+  if (a.campagne) p.campagne = a.campagne;
+  if (a.google_ads) p.google_ads = true;
+  return p;
+}
+
+/** Portail envoyé avec « session » : le portail de jeux, sinon « play » (app Android), sinon « site ». */
+export const portailDe = (c: Contexte) => c.portail || magasin(c) || 'site';

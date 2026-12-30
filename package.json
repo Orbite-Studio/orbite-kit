@@ -1,6 +1,6 @@
 {
   "name": "orbite-kit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Briques communes des jeux Orbite Studio : stockage, compte Orbite, sauvegarde en ligne (puis serveur, mesure, pub, achats)",
   "type": "module",
   "license": "UNLICENSED",
@@ -24,6 +24,46 @@
     "./sauvegarde": {
       "types": "./dist/sauvegarde.d.ts",
       "default": "./dist/sauvegarde.js"
+    },
+    "./plateforme": {
+      "types": "./dist/plateforme.d.ts",
+      "default": "./dist/plateforme.js"
+    },
+    "./hasard": {
+      "types": "./dist/hasard.d.ts",
+      "default": "./dist/hasard.js"
+    },
+    "./haptique": {
+      "types": "./dist/haptique.d.ts",
+      "default": "./dist/haptique.js"
+    },
+    "./qualite": {
+      "types": "./dist/qualite.d.ts",
+      "default": "./dist/qualite.js"
+    },
+    "./natif": {
+      "types": "./dist/natif.d.ts",
+      "default": "./dist/natif.js"
+    },
+    "./achats": {
+      "types": "./dist/achats.d.ts",
+      "default": "./dist/achats.js"
+    },
+    "./mesure": {
+      "types": "./dist/mesure.d.ts",
+      "default": "./dist/mesure.js"
+    },
+    "./pub": {
+      "types": "./dist/pub/pub.d.ts",
+      "default": "./dist/pub/pub.js"
+    },
+    "./pub/regles": {
+      "types": "./dist/pub/regles.d.ts",
+      "default": "./dist/pub/regles.js"
+    },
+    "./pub/adaptateurs/admob": {
+      "types": "./dist/pub/adaptateurs/admob.d.ts",
+      "default": "./dist/pub/adaptateurs/admob.js"
     }
   },
   "sideEffects": false,
@@ -34,6 +74,7 @@
     "publier": "node scripts/publier.mjs"
   },
   "devDependencies": {
+    "jsdom": "^26.1.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   }
