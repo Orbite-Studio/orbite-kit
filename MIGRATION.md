@@ -108,6 +108,13 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
   Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.
 
+## 0.7.0 → 0.7.1
+
+Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.1/orbite-kit-0.7.1.tgz"`.
+Ajouts (détail dans la section suivante, mentions « 0.7.1 ») : polyfill `replaceChildren` (Enluminure, Interligne,
+Tuileau) ; `abonnementsLus()` et `possedesConnus` (Palissandre) ; `jourPartout`, `connu` et TWA reconnue par la Digital
+Goods API (Baragouin). Mode connexion de compte-v3 : routes du site en production.
+
 ## 0.6.0 → 0.7.0
 
 Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.0/orbite-kit-0.7.0.tgz"`.
@@ -145,10 +152,10 @@ Nouveau, au choix des jeux :
   `creerVerificateur({ …, abonnements: ['club'] })` (subscriptionsv2, `expire` renvoyé, raison `expire`). Le client
   demande une copie d'AchatsPlay qui gère les abonnements (celle de Palissandre) ou `pluginNativePurchases`. Frontière
   (TWA, Digital Goods API) n'a que la partie serveur.
-  Depuis la version suivante : `boutique.abonnementsLus()` (`true` / `false` illisible / `null` pas encore lue) et
+  Depuis la 0.7.1 : `boutique.abonnementsLus()` (`true` / `false` illisible / `null` pas encore lue) et
   `possedesConnus: () => [...]` (état d'avant le kit, lu une fois, cru jusqu'à une lecture réussie : Palissandre peut
   passer `palissandre.club` et retirer `club-play.ts`).
-- **Depuis la version suivante, aussi :**
+- **Depuis la 0.7.1, aussi :**
   - mesure : `jourPartout: false` (« jour » seulement dans `session`, Baragouin) ; `connu: () => bool` (joueur d'avant la
     mesure ou qui l'avait coupée : la première `session` porte `nouveau: false`, sans écrire d'état à la main).
   - plateforme : `estTwa()` reconnaît aussi une TWA à la Digital Goods API (`getDigitalGoodsService`).
@@ -158,7 +165,7 @@ Nouveau, au choix des jeux :
   Survivors) ; `ancienRefusDansEtat: v => v === '0'` (Orbitum : ancien refus rangé sous la clé d'état).
 - **Polyfills pour les anciens Chrome** (Survivors) : `import 'orbite-kit/polyfills'` en première ligne de `main.ts`
   (globalThis, at, Object.hasOwn/fromEntries, findLast, replaceAll, Promise.allSettled, AbortSignal.timeout,
-  crypto.randomUUID, et depuis la version suivante replaceChildren sur Element/Document/DocumentFragment, Chrome 86 :
+  crypto.randomUUID, et depuis la 0.7.1 replaceChildren sur Element/Document/DocumentFragment, Chrome 86 :
   Enluminure, PixiJS). La syntaxe `??=` du kit demande `build.target` ≥ `chrome85` ou `es2020` dans Vite.
 - **Qualité :** `paliers: ['tres-legere', 'legere', 'equilibree', 'riche', 'ultra']` et
   `remontee: { fpsMin: 55, dureeMs: 20000, baissesMax: 2 }` (Frontière) ; `inferieur`, `superieur`, `surRemontee`.
