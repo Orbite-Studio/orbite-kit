@@ -1,0 +1,247 @@
+// Compte Orbite, contrat v3 : le jeu parle lui-même à orbitestudio.com, sans serveur relais ni secret.
+//
+// 1. Le jeu tire un vérificateur au hasard (PKCE S256) et ouvre
+//    {orbite}/compte/lier/?jeu=<id>&etat=<nonce>&retour=<URL du jeu>&defi=<base64url(sha256(vérificateur))>.
+// 2. Le parent se connecte et confirme ; orbitestudio.com revient sur `retour` avec ?code=…&etat=….
+// 3. Le jeu échange le code : POST {orbite}/api/v2/appareils/echanger { jeu, code, verificateur, joueur, nom }
+//    → { compte, email (masqué), jeton }. Le site ne garde du jeton que son empreinte ; il est révocable depuis
+//    « Mon compte ».
+// 4. Ensuite, avec Authorization: Bearer <jeton> : droits, déliaison et sauvegardes (même sémantique que le v1 :
+//    emplacement, revision, 409 conflit avec la sauvegarde actuelle, trace de suppression).
+//
+// Les routes sont réunies dans ROUTES_V3 (remplaçables par `routes`). Le vérificateur et l'état attendus sont
+// gardés en localStorage (et non en sessionStorage) pendant 30 minutes au plus : sur Android, le retour par App
+// Link peut rouvrir l'app dans une nouvelle page.
+// Aucun état au niveau du module : tout vit dans l'objet rendu par compteOrbite (relu à chaque appel).
+import { store as storeParDefaut, type Stockage } from './stockage.js';
+import type { Lieu, Reponse } from './compte.js';
+import type { Transport } from './sauvegarde.js';
+
+export const ROUTES_V3 = {
+  lier: '/compte/lier/',
+  echanger: '/api/v2/appareils/echanger',
+  droits: '/api/v2/droits',
+  delier: '/api/v2/delier',
+  sauvegardes: '/api/v2/sauvegardes',
+  supprimer: '/api/v2/sauvegardes/supprimer',
+};
+export type RoutesV3 = typeof ROUTES_V3;
+
+export interface LienV3 {
+  compte: string;
+  email: string;
+  /** Jeton d'appareil remis par orbitestudio.com (Authorization: Bearer). */
+  jeton: string;
+}
+
+export interface OptionsCompteOrbite {
+  /** Identifiant du jeu auprès d'orbitestudio.com, par exemple « plume ». */
+  jeu: string;
+  /** Nom de cet appareil dans « Mon compte », par exemple « Plume & Pixel (cet appareil) ». */
+  nom: string;
+  /** Clés de stockage du jeu : le lien, l'identifiant d'appareil, et le rattachement en cours. */
+  cles: { lien: string; appareil: string; retour: string };
+  /** Début de l'identifiant d'appareil tiré au hasard (« pp- » pour Plume & Pixel). */
+  prefixeAppareil: string;
+  /** https://orbitestudio.com par défaut. */
+  orbite?: string;
+  /** Adresse complète de retour ; par défaut `<origine du jeu>/?orbite=retour`. Android : l'App Link du jeu. */
+  retour?: string;
+  routes?: Partial<RoutesV3>;
+  stockage?: Stockage;
+  /** fetch à utiliser ; par défaut globalThis.fetch, relu à chaque appel. */
+  fetch?: typeof fetch;
+  lieu?: () => Lieu;
+  /** Octets au hasard (crypto.getRandomValues par défaut). */
+  hasard?: (n: number) => Uint8Array;
+  /** SHA-256 (crypto.subtle par défaut). */
+  sha256?: (texte: string) => Promise<Uint8Array>;
+  /** Horloge (ms) : Date.now par défaut. */
+  maintenant?: () => number;
+}
+
+/** Retour d'orbitestudio.com. `raison` : `etat` (inattendu, falsifié ou trop vieux) ou `serveur`. */
+export type RetourV3 = { ok: true; lien: LienV3 } | { ok: false; raison: 'etat' | 'serveur'; erreur?: string; gerer?: string };
+
+/**
+ * Droits du compte relié : `ok` avec les produits actifs (par exemple « plume:complet ») ; `aucun` sans compte relié ;
+ * `revoque` si l'appareil a été délié ou son jeton révoqué (lien oublié ici) ; `injoignable` en panne réseau.
+ */
+export type DroitsV3 = { etat: 'ok'; produits: string[] } | { etat: 'aucun' | 'revoque' | 'injoignable' };
+
+export interface CompteOrbite {
+  appareil(): string;
+  lien(): LienV3 | null;
+  /** Part sur orbitestudio.com pour relier cet appareil (retour ici avec un code). */
+  relier(): Promise<void>;
+  /** Au démarrage : termine un rattachement revenant d'orbitestudio.com ; null s'il n'y en a pas. */
+  terminerRetour(): Promise<RetourV3 | null>;
+  droits(): Promise<DroitsV3>;
+  /** Oublie le lien ici (aussitôt), puis prévient orbitestudio.com. */
+  delier(): Promise<void>;
+  /** Appelé aussitôt que le lien est oublié (délié ici ou révoqué). */
+  surDelie(f: () => void): () => void;
+  /** Pour creerSauvegarde({ transport: compte.sauvegardes, … }). */
+  sauvegardes: Transport;
+}
+
+const DUREE_RETOUR = 30 * 60_000;
+
+export const base64url = (octets: Uint8Array) => {
+  let b = '';
+  for (const x of octets) b += String.fromCharCode(x);
+  return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+const hasardParDefaut = (n: number) => {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return a;
+};
+const sha256ParDefaut = async (t: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+const lieuParDefaut = (): Lieu => ({
+  origin: location.origin,
+  pathname: location.pathname,
+  search: location.search,
+  assign: (url) => location.assign(url),
+  nettoyer: (pathname) => history.replaceState(null, '', pathname),
+});
+
+export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
+  const ORBITE = (o.orbite ?? 'https://orbitestudio.com').replace(/\/+$/, '');
+  const R: RoutesV3 = { ...ROUTES_V3, ...o.routes };
+  const ls = o.stockage ?? storeParDefaut;
+  const fetchFn: typeof fetch = (...a) => (o.fetch ?? globalThis.fetch)(...a);
+  const lieu = o.lieu ?? lieuParDefaut;
+  const octets = o.hasard ?? hasardParDefaut;
+  const sha256 = o.sha256 ?? sha256ParDefaut;
+  const now = o.maintenant ?? (() => Date.now());
+
+  const delies = new Set<() => void>();
+  const oublier = () => {
+    ls.remove(o.cles.lien);
+    for (const f of [...delies]) {
+      try {
+        f();
+      } catch {
+        /* écouteur fautif */
+      }
+    }
+  };
+
+  const lien = (): LienV3 | null => {
+    const l = ls.json<LienV3 | null>(o.cles.lien, null);
+    return l && typeof l === 'object' && typeof l.compte === 'string' && typeof l.jeton === 'string' ? l : null;
+  };
+
+  function appareil(): string {
+    let id = ls.get(o.cles.appareil);
+    if (!id) {
+      id = `${o.prefixeAppareil}${[...octets(12)].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, 24)}`;
+      ls.set(o.cles.appareil, id);
+    }
+    return id;
+  }
+
+  async function appel(route: string, init: { method?: string; corps?: unknown; jeton?: string } = {}): Promise<Reponse> {
+    const r = await fetchFn(`${ORBITE}${route}`, {
+      method: init.method ?? (init.corps === undefined ? 'GET' : 'POST'),
+      cache: 'no-store',
+      headers: {
+        ...(init.corps === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(init.jeton ? { authorization: `Bearer ${init.jeton}` } : {}),
+      },
+      ...(init.corps === undefined ? {} : { body: JSON.stringify(init.corps) }),
+    });
+    return { ok: r.ok, statut: r.status, corps: (await r.json().catch(() => ({}))) as Record<string, unknown> };
+  }
+
+  /** Appel avec le jeton d'appareil ; jeton refusé (401) ou appareil délié (404) : lien oublié, `null`. */
+  async function appelRelie(route: string, init: { method?: string; corps?: unknown } = {}): Promise<Reponse | null> {
+    const l = lien();
+    if (!l) throw new Error('non relié');
+    const r = await appel(route, { ...init, jeton: l.jeton });
+    if (r.statut === 401 || r.statut === 404) {
+      oublier();
+      return null;
+    }
+    return r;
+  }
+  const revoque: Reponse = { ok: true, statut: 200, corps: { revoque: true } };
+
+  return {
+    appareil,
+    lien,
+
+    async relier() {
+      const etat = base64url(octets(16));
+      const verificateur = base64url(octets(32));
+      const defi = base64url(await sha256(verificateur));
+      ls.ecrireJson(o.cles.retour, { etat, verificateur, t: now() });
+      const l = lieu();
+      const retour = o.retour ?? `${l.origin}/?orbite=retour`;
+      const q = new URLSearchParams({ jeu: o.jeu, etat, retour, defi });
+      l.assign(`${ORBITE}${R.lier}?${q}`);
+    },
+
+    async terminerRetour() {
+      const l = lieu();
+      const p = new URLSearchParams(l.search);
+      if (p.get('orbite') !== 'retour') return null;
+      l.nettoyer(l.pathname);
+      const attendu = ls.json<{ etat?: string; verificateur?: string; t?: number } | null>(o.cles.retour, null);
+      ls.remove(o.cles.retour);
+      const code = p.get('code') ?? '';
+      const etat = p.get('etat') ?? '';
+      if (!code || !etat || !attendu?.verificateur || etat !== attendu.etat || !(now() - (attendu.t ?? 0) < DUREE_RETOUR))
+        return { ok: false, raison: 'etat' };
+      const r = await appel(R.echanger, { corps: { jeu: o.jeu, code, verificateur: attendu.verificateur, joueur: appareil(), nom: o.nom } }).catch(() => null);
+      const c = r?.corps ?? {};
+      if (r?.ok && typeof c.compte === 'string' && typeof c.jeton === 'string') {
+        const nouveau: LienV3 = { compte: c.compte, email: String(c.email ?? ''), jeton: c.jeton };
+        ls.ecrireJson(o.cles.lien, nouveau);
+        return { ok: true, lien: nouveau };
+      }
+      const erreur = c.message ?? c.erreur ?? c.error;
+      return {
+        ok: false,
+        raison: 'serveur',
+        ...(erreur !== undefined ? { erreur: String(erreur) } : {}),
+        ...(typeof c.gerer === 'string' ? { gerer: c.gerer } : {}),
+      };
+    },
+
+    async droits() {
+      if (!lien()) return { etat: 'aucun' };
+      try {
+        const r = await appelRelie(R.droits);
+        if (!r) return { etat: 'revoque' };
+        if (!r.ok || !Array.isArray(r.corps.droits)) return { etat: 'injoignable' };
+        const produits = (r.corps.droits as { produit?: unknown; actif?: unknown }[])
+          .filter((d) => d && d.actif && typeof d.produit === 'string')
+          .map((d) => d.produit as string);
+        return { etat: 'ok', produits };
+      } catch {
+        return { etat: 'injoignable' };
+      }
+    },
+
+    async delier() {
+      const l = lien();
+      oublier();
+      if (l) await appel(R.delier, { corps: {}, jeton: l.jeton }).catch(() => null);
+    },
+
+    surDelie(f) {
+      delies.add(f);
+      return () => void delies.delete(f);
+    },
+
+    sauvegardes: {
+      relie: () => !!lien(),
+      lister: async () => (await appelRelie(R.sauvegardes)) ?? revoque,
+      ecrire: async (emplacement, revision, donnees) => (await appelRelie(R.sauvegardes, { method: 'PUT', corps: { emplacement, revision, donnees } })) ?? revoque,
+      supprimer: async (emplacement, revision) => (await appelRelie(R.supprimer, { corps: { emplacement, revision } })) ?? revoque,
+    },
+  };
+}

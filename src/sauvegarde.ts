@@ -6,10 +6,9 @@
 // JSON opaque par emplacement (20 au plus par compte et par jeu, 256 Ko chacun). Ce module y met
 // `{ format, [champ]: donnees }` ; seul le jeu lit `donnees`.
 //
-// Routes de l'API du jeu (relais vers orbitestudio.com, voir compte.ts), toutes en POST avec l'identité de l'appareil :
-//   {api}/sauvegardes            {}                                   → { sauvegardes: Distante[] } | { revoque: true }
-//   {api}/sauvegardes/ecrire     { emplacement, revision, donnees }   → { revision, maj } | 409 { sauvegarde }
-//   {api}/sauvegardes/supprimer  { emplacement, revision }            → { revision } | 409
+// Le chemin vers le site est un `Transport` : en direct (contrat v3, `compteOrbite().sauvegardes` dans compte-v3.ts),
+// ou par le relais de l'API du jeu (contrat v1 de Plume & Pixel, `transportRelais(compte)` ci-dessous). Les deux
+// renvoient les mêmes réponses : { sauvegardes } | { revoque: true } ; { revision, maj } ; 409 { sauvegarde }.
 //
 // Envoi quelques secondes après chaque changement (`noterModification`), et à la mise en arrière-plan. Lecture au
 // démarrage, au retour sur l'app et au retour du réseau. Si deux appareils ont joué sans se voir, les deux versions
@@ -51,11 +50,34 @@ export type EtatSauvegarde =
   | { etat: 'hors-ligne'; derniere?: string }
   | { etat: 'delie' };
 
-/** Ce que la sauvegarde demande au compte Orbite (compte.ts le fournit). */
+/** Ce que le relais v1 demande au compte Orbite (compte.ts le fournit). */
 export interface CompteRelie {
   lien(): unknown;
   postRelie(chemin: string, corps?: Record<string, unknown>): Promise<Reponse>;
 }
+
+/**
+ * Chemin vers les sauvegardes du site. Réponses attendues (statut HTTP et corps) :
+ * - lister : 200 { sauvegardes: Distante[] }, ou { revoque: true } si l'appareil n'est plus relié ;
+ * - ecrire : 200 { revision, maj }, ou 409 { sauvegarde: Distante | null } en cas de conflit ;
+ * - supprimer : 200 { revision }, ou 409.
+ * Une erreur levée compte comme « hors ligne ».
+ */
+export interface Transport {
+  /** Appareil relié (sinon, rien n'est envoyé) ? */
+  relie(): boolean;
+  lister(): Promise<Reponse>;
+  ecrire(emplacement: string, revision: number, donnees: Record<string, unknown>): Promise<Reponse>;
+  supprimer(emplacement: string, revision: number): Promise<Reponse>;
+}
+
+/** Relais v1 : routes {api}/sauvegardes, /ecrire, /supprimer de l'API du jeu, en POST avec l'identité de l'appareil. */
+export const transportRelais = (compte: CompteRelie): Transport => ({
+  relie: () => !!compte.lien(),
+  lister: () => compte.postRelie('/sauvegardes', {}),
+  ecrire: (emplacement, revision, donnees) => compte.postRelie('/sauvegardes/ecrire', { emplacement, revision, donnees }),
+  supprimer: (emplacement, revision) => compte.postRelie('/sauvegardes/supprimer', { emplacement, revision }),
+});
 
 /** Les emplacements du jeu (un par profil, ou un seul « principal »). */
 export interface Emplacements<T> {
@@ -79,7 +101,10 @@ export interface Emplacements<T> {
 export interface OptionsSauvegarde<T> {
   /** Clé de stockage du suivi (par exemple « plume-et-pixel:nuage »). */
   cle: string;
-  compte: CompteRelie;
+  /** Chemin vers le site (v3 : `compteOrbite(...).sauvegardes`). */
+  transport?: Transport;
+  /** Relais v1 par l'API du jeu (Plume & Pixel) : équivaut à `transport: transportRelais(compte)`. */
+  compte?: CompteRelie;
   emplacements: Emplacements<T>;
   /** Version du format des données, rangée avec elles. */
   format: number;
@@ -145,7 +170,10 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
     return o.decoder(brut, typeof f === 'number' ? f : undefined);
   };
 
-  const actif = () => !!o.compte.lien();
+  const choisi = o.transport ?? (o.compte ? transportRelais(o.compte) : null);
+  if (!choisi) throw new Error('creerSauvegarde : transport ou compte manquant');
+  const transport: Transport = choisi;
+  const actif = () => transport.relie();
 
   let etat: EtatSauvegarde = { etat: 'inactif' };
   const abonnes = new Set<(e: EtatSauvegarde) => void>();
@@ -154,7 +182,6 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
     for (const f of [...abonnes]) f(e);
   };
 
-  const appel = (chemin: string, corps: Record<string, unknown>) => o.compte.postRelie(`/sauvegardes${chemin}`, corps);
 
   let quandChange: (emplacements: string[]) => void = o.auChangement ?? (() => {});
   let enCours: Promise<void> | null = null;
@@ -185,7 +212,7 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
       touches.add(e);
     };
     try {
-      const r = await appel('', {});
+      const r = await transport.lister();
       if (r.corps.revoque) return changer({ etat: 'delie' });
       if (r.statut !== 200 || !Array.isArray(r.corps.sauvegardes)) return changer({ etat: 'hors-ligne', derniere: lireMeta().derniere });
       const distantes = r.corps.sauvegardes as Distante[];
@@ -196,7 +223,7 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
       for (const e of [...m.supprimes]) {
         const d = parEmplacement.get(e);
         if (d && !d.supprime) {
-          const s = await appel('/supprimer', { emplacement: e, revision: d.revision });
+          const s = await transport.supprimer(e, d.revision);
           if (s.statut !== 200 && s.statut !== 409) continue; // réessayé à la prochaine synchro
         }
         parEmplacement.delete(e);
@@ -276,7 +303,7 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         if (!donnees) break;
         m = lireMeta();
         const local = suivi(m, e).local;
-        const w = await appel('/ecrire', { emplacement: e, revision: suivi(m, e).revision, donnees: { format: o.format, [CHAMP]: donnees } });
+        const w = await transport.ecrire(e, suivi(m, e).revision, { format: o.format, [CHAMP]: donnees });
         if (w.statut === 200 && typeof w.corps.revision === 'number') {
           m = lireMeta();
           const t = suivi(m, e);

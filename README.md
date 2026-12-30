@@ -7,6 +7,7 @@ distribution : [CONCEPTION.md](CONCEPTION.md) (validée le 30/12/2026).
 |---|---|---|
 | `orbite-kit/stockage` | ✅ | `localStorage` / `sessionStorage` sans exception (navigation privée, iframes, stockage plein) |
 | `orbite-kit/compte` | ✅ | Lien avec le compte Orbite : identifiant d'appareil, aller-retour vers orbitestudio.com, droits, déliaison |
+| `orbite-kit/compte-v3` | 0.2.0, pas encore publiée | Compte Orbite **contrat v3** : le jeu parle directement à orbitestudio.com (PKCE, jeton d'appareil), sans serveur relais |
 | `orbite-kit/sauvegarde` | ✅ | Sauvegarde en ligne sur le compte Orbite : révisions, envoi différé, conflits 409, fusion, suppressions |
 | `serveur`, `mesure`, `pub`, `achats` | à venir | voir CONCEPTION.md |
 
@@ -56,6 +57,24 @@ await compte.delier();
 Le jeu décide de ce que débloque `actif` et des textes à montrer. Le module parle à l'API du jeu par le protocole
 décrit en tête de `src/compte.ts`, celui de Plume & Pixel : tout en POST, avec le jeton de lien dans le corps.
 
+### compte-v3 (contrat v3, sans serveur relais)
+
+```ts
+import { compteOrbite } from 'orbite-kit/compte-v3';
+export const compte = compteOrbite({
+  jeu: 'plume', nom: 'Plume & Pixel (cet appareil)', prefixeAppareil: 'pp-',
+  cles: { lien: 'plume-et-pixel:orbite-v3', appareil: 'plume-et-pixel:appareil', retour: 'plume-et-pixel:orbite-retour' },
+  // Android : retour: 'https://plume.orbitestudio.com/?orbite=retour' (App Link)
+});
+await compte.relier();                         // PKCE S256 : défi dans l'adresse, vérificateur gardé 30 min
+const r = await compte.terminerRetour();       // échange le code auprès d'orbitestudio.com → jeton d'appareil
+const d = await compte.droits();               // { etat: 'ok', produits: ['plume:complet'] } | aucun | revoque | injoignable
+creerSauvegarde({ transport: compte.sauvegardes, … });
+```
+
+Les routes sont dans `ROUTES_V3`, qu'on peut remplacer avec `routes`. Un jeton refusé (401) ou un appareil délié
+(404) fait oublier le lien ici.
+
 ### sauvegarde
 
 ```ts
@@ -66,6 +85,7 @@ const sauvegarde = creerSauvegarde<Partie>({
   fusionner: (ici, distante, iciPlusRecent) => …, // ne jamais perdre de progrès
   emplacements: { connu, lire, ecrire, aEnvoyer, adopter, supprimer },  // un seul « principal », ou un par profil
 });
+// v3 : transport: compte.sauvegardes (compte-v3) ; v1 (relais de l'API du jeu) : compte (compte.ts)
 sauvegarde.demarrer((emplacements) => redessiner());
 // après chaque enregistrement de la partie :
 sauvegarde.noterModification('principal');

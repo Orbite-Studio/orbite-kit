@@ -53,12 +53,21 @@ change pas.
 - **Délier :** l'appel `/delier` part juste avant l'effacement du suivi et le retrait de l'achat, au lieu de juste
   après. L'état final est le même.
 
+## Suite : passage au contrat v3 (sans relais)
+
+Le compte Orbite passe à un contrat v3 : le jeu parle directement à orbitestudio.com, sans serveur relais. Le module
+`orbite-kit/compte-v3` (0.2.0) le gère déjà. On le publiera quand les noms des routes du site seront confirmés ; ils
+sont réunis dans `ROUTES_V3`. Pour Plume :
+- `src/orbite.ts` passe de `creerCompte` à `compteOrbite` ; `verifierDroits` lit `produits.includes('plume:complet')` ;
+- `src/nuage.ts` passe de `compte` à `transport: compte.sauvegardes` ; le reste ne change pas ;
+- **Appareils déjà reliés en v1 :** le relais actuel reste en place. Il faut encore trancher comment ils obtiennent
+  leur jeton v3 : par un échange côté serveur avec le secret du jeu, ou en reliant l'appareil de nouveau.
+
 ## Pour les jeux suivants
 
 - **`stockage` :** remplacer l'import de `./stockage` par `orbite-kit/stockage`, puis supprimer `src/stockage.ts`.
   Mêmes méthodes, rien d'autre à changer.
-- **`compte` dans Écluse, Interligne, Enluminure et Tuileau :** pas encore. Leur protocole est différent (GET,
-  en-tête `X-Orbite-Lien`, `/lier`, mode connexion, crédits). Ils l'adopteront avec le module `serveur`, client et
-  serveur ensemble.
+- **`compte` dans les autres jeux :** directement en v3 (`compte-v3`), sans passer par le relais v1. Les crédits
+  (packs de pièces d'Écluse et de Tuileau) restent à porter en v3.
 - **`sauvegarde` dans un jeu à une seule partie :** un emplacement `principal`. `adopter` écrit la partie en ligne et
   renvoie `repris`. `supprimer` renvoie `false`.
