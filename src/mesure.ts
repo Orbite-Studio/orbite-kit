@@ -94,6 +94,13 @@ export interface OptionsMesure {
   /** Vrai : les props données à partieDebut sont reprises dans partie_fin et partie_abandon (sous les champs du kit ;
    *  les props de l'appel priment toujours). Faux par défaut. */
   recopierDebut?: boolean;
+  /** Faux : « jour » seulement dans « session » (Baragouin) ; vrai par défaut, dans chaque événement. */
+  jourPartout?: boolean;
+  /**
+   * Joueur déjà connu du jeu sans état de mesure (il jouait avant la mesure, ou l'avait coupée) : vrai → la première
+   * « session » porte nouveau: false. Lu seulement quand le kit n'a encore aucun jour (Baragouin : reprendreSuivi).
+   */
+  connu?: () => boolean;
   /** session_fin : « cumul » (par défaut) envoie le temps visible total de la session à chaque mise en arrière-plan ;
    *  « passage » envoie la durée de ce seul passage au premier plan, avec « passage: n » (1, 2, 3…). */
   sessionFin?: 'cumul' | 'passage';
@@ -317,7 +324,7 @@ export class Mesure {
   jour() { return jourLocal(this.now()) - this.etat.premier; }
 
   private emettre(nom: string, props: Props = {}) {
-    const e: Evenement = { nom, props: ordonner(this.jour(), this.champsJeu(), props), t: this.now() };
+    const e: Evenement = { nom, props: ordonner(this.o.jourPartout === false && nom !== 'session' ? undefined : this.jour(), this.champsJeu(), props), t: this.now() };
     this.tampon.push(e);
     if (this.tampon.length > 50) this.tampon.shift();
     if (this.attente) { this.attente.push(e); this.garderAttente(); return; }
@@ -337,7 +344,9 @@ export class Mesure {
   /** À l'ouverture du jeu. */
   session(props: Props = {}) {
     const j = this.jour();
-    const nouveau = !this.etat.jours.length;
+    let connu = false;
+    if (!this.etat.jours.length && this.o.connu) try { connu = this.o.connu() === true; } catch { /* inconnu : nouveau */ }
+    const nouveau = !this.etat.jours.length && !connu;
     const premiere_du_jour = !this.etat.jours.includes(j);
     if (premiere_du_jour) {
       this.etat.jours.push(j);
@@ -476,10 +485,10 @@ export class Mesure {
 /** Props d'un événement : valeurs comme { jour, ...champs, ...props } (les props de l'appel priment sur les champs
  *  du jeu, qui priment sur « jour »), mais clés du kit et de l'appel d'abord, champs du jeu ensuite : le collecteur
  *  ne garde que 30 clés (pourCollecte), et un jeu riche en champs ne fait plus tomber ceux du kit. */
-function ordonner(jour: number, champs: Props, props: Props): Props {
-  const valeurs: Props = { jour, ...champs, ...props };
+function ordonner(jour: number | undefined, champs: Props, props: Props): Props {
+  const valeurs: Props = { ...(jour === undefined ? {} : { jour }), ...champs, ...props };
   const out: Props = {};
-  for (const k of ['jour', ...Object.keys(props)]) out[k] = valeurs[k]!;
+  for (const k of [...(jour === undefined ? [] : ['jour']), ...Object.keys(props)]) out[k] = valeurs[k]!;
   for (const k of Object.keys(champs)) if (!(k in out)) out[k] = valeurs[k]!;
   return out;
 }

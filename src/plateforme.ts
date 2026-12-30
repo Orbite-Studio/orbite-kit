@@ -27,7 +27,9 @@ export function estTwa(): boolean {
     const ss = (globalThis as { sessionStorage?: Storage }).sessionStorage;
     if (ss?.getItem('orbite.twa') === '1') return true;
     const ref = String((globalThis as { document?: { referrer?: string } }).document?.referrer ?? '');
-    const twa = ref.startsWith('android-app://') || new URLSearchParams(String(globalThis.location?.search ?? '')).get('source') === 'twa';
+    const twa = ref.startsWith('android-app://') || new URLSearchParams(String(globalThis.location?.search ?? '')).get('source') === 'twa' ||
+      // la Digital Goods API n'existe que dans une TWA (Baragouin)
+      'getDigitalGoodsService' in globalThis;
     if (twa) ss?.setItem('orbite.twa', '1');
     return twa;
   } catch { return false; }

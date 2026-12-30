@@ -148,6 +148,12 @@ Nouveau, au choix des jeux :
   Depuis la version suivante : `boutique.abonnementsLus()` (`true` / `false` illisible / `null` pas encore lue) et
   `possedesConnus: () => [...]` (état d'avant le kit, lu une fois, cru jusqu'à une lecture réussie : Palissandre peut
   passer `palissandre.club` et retirer `club-play.ts`).
+- **Depuis la version suivante, aussi :**
+  - mesure : `jourPartout: false` (« jour » seulement dans `session`, Baragouin) ; `connu: () => bool` (joueur d'avant la
+    mesure ou qui l'avait coupée : la première `session` porte `nouveau: false`, sans écrire d'état à la main).
+  - plateforme : `estTwa()` reconnaît aussi une TWA à la Digital Goods API (`getDigitalGoodsService`).
+  - polyfills : `replaceChildren` (Element, Document, DocumentFragment). Pour tester un polyfill côté jeu : retirer la
+    méthode du prototype puis rappeler `installerPolyfills()`, qui la remet (elle n'ajoute que ce qui manque).
 - **Mesure :** `migrer: (etat) => etat` avec `versionMigration` (une fois, même sur un état au format du kit :
   Survivors) ; `ancienRefusDansEtat: v => v === '0'` (Orbitum : ancien refus rangé sous la clé d'état).
 - **Polyfills pour les anciens Chrome** (Survivors) : `import 'orbite-kit/polyfills'` en première ligne de `main.ts`
