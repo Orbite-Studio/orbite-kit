@@ -192,7 +192,9 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
-## 0.7.2 → version suivante (en préparation, pas encore publiée)
+## 0.7.2 → 0.7.3
+
+Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.3/orbite-kit-0.7.3.tgz"`.
 
 - **Compte v3, `boutiqueCachee()`** : vrai dans une appli (ou `appli: true`, ou usage `sauvegarde`) ; le jeu y cache
   les seuls liens vers la boutique du site et « Mon compte ». La lecture des droits reste (usage `complet`), la
