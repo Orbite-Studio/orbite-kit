@@ -138,6 +138,22 @@ export interface OptionsQualite<P extends string = Qualite> {
    * mesure ne fait que descendre (comme en 0.6.0).
    */
   remontee?: { fpsMin: number; dureeMs: number; baissesMax?: number };
+  /**
+   * Seuil de descente propre au jeu (Frontière : sous 48 i/s pendant 3 s) au lieu de la règle du kit (environ 50 i/s
+   * pour le plus riche, 40 pour les paliers du milieu, sur deux fenêtres). Les fenêtres lentes s'additionnent jusqu'à
+   * `dureeMs` ; une fenêtre rapide remet à zéro. Avec `fenetreMs: 1000` dans mesure(), la durée est plus fine.
+   */
+  baisse?: { fpsMax: number; dureeMs: number };
+  /**
+   * Réglage gardé par le jeu lui-même (Frontière : frontiere.settings.v1, champ autoLevel) au lieu des clés du kit
+   * <prefixe>.qualiteChoisie / qualiteMesuree : les joueurs actuels gardent leur réglage. `lire` rend le choix du joueur
+   * (un palier, 'auto' ou null) et le palier retenu par la mesure (ou null) ; `ecrire` reçoit les deux après chaque
+   * changement.
+   */
+  etatJeu?: {
+    lire(): { choisie?: string | null; mesuree?: string | null };
+    ecrire(e: { choisie: P | 'auto'; mesuree: P | null }): void;
+  };
 }
 
 export interface OptionsMesure<P extends string = Qualite> {
@@ -203,8 +219,22 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
   const inferieur = (q: P): P | null => (rang(q) > 0 ? paliers[rang(q) - 1]! : null);
   const superieur = (q: P): P | null => (rang(q) >= 0 && rang(q) < dernier ? paliers[rang(q) + 1]! : null);
   const recherche = o.recherche ?? (() => (typeof location === 'undefined' ? '' : location.search));
-  const choisie = (): P | 'auto' => { const v = ls.get(CHOIX); return est(v) ? v : 'auto'; };
-  const plafond = (): P | null => { const v = ls.get(CLE); return est(v) ? v : null; };
+  // lecture et écriture : clés du kit, ou état du jeu (etatJeu)
+  const lireJeu = () => { try { return o.etatJeu!.lire() ?? {}; } catch { return {}; } };
+  const brut = (k: 'choisie' | 'mesuree'): string | null =>
+    o.etatJeu ? (lireJeu()[k] ?? null) : ls.get(k === 'choisie' ? CHOIX : CLE);
+  const choisie = (): P | 'auto' => { const v = brut('choisie'); return est(v) ? v : 'auto'; };
+  const plafond = (): P | null => { const v = brut('mesuree'); return est(v) ? v : null; };
+  const poser = (k: 'choisie' | 'mesuree', v: P | null): void => {
+    if (o.etatJeu) {
+      const e = { choisie: choisie(), mesuree: plafond() };
+      if (k === 'choisie') e.choisie = v ?? 'auto'; else e.mesuree = v;
+      try { o.etatJeu.ecrire(e); } catch { /* état du jeu illisible : rien */ }
+      return;
+    }
+    const cle = k === 'choisie' ? CHOIX : CLE;
+    if (v === null) ls.remove(cle); else ls.set(cle, v);
+  };
   const sonde = () => sonder({ gpuFaibles: o.gpuFaibles });
   let derniereSonde: Sonde | null = null;
   // baisses de la mesure depuis chaque palier, depuis le chargement de la page
@@ -213,7 +243,7 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
     paliers,
     choisie,
     // « auto » repart de zéro (Tuileau), ou garde la qualité retenue par la mesure avec autoGardeMesure (Foodiedrawl)
-    choisir(q) { if (q === 'auto') { ls.remove(CHOIX); if (!o.autoGardeMesure) ls.remove(CLE); } else ls.set(CHOIX, q); },
+    choisir(q) { if (q === 'auto') { poser('choisie', null); if (!o.autoGardeMesure) poser('mesuree', null); } else poser('choisie', q); },
     effective(s) {
       derniereSonde = s;
       try { const q = new URLSearchParams(recherche()).get('qualite'); if (est(q)) return q; } catch { /* */ }
@@ -222,7 +252,7 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
       const max = plafond(), appareil = depuisSonde(s.niveau);
       return max !== null && rang(max) < rang(appareil) ? max : appareil;
     },
-    retenirLent: (q) => { ls.set(CLE, q); },
+    retenirLent: (q) => { poser('mesuree', q); },
     plafond,
     inferieur,
     superieur,
@@ -230,13 +260,15 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
     mesure(surLent, qualite, om = {}) {
       const fenetre = om.fenetreMs ?? 2000, ignorer = om.ignorerDebutMs ?? 0, imagesMin = om.imagesMin ?? 20;
       const rem = o.remontee, baissesMax = Math.max(1, rem?.baissesMax ?? 1);
+      const bs = o.baisse;
+      let lentMs = 0;
       let t = 0, images: number[] = [], lentes = 0, ignore = 0, fpsFenetre: number | null = null, rapide = 0;
       const remonter = (q: P): void => {
         const cible = superieur(q);
         if (cible === null || (baisses.get(cible) ?? 0) >= baissesMax) return;
         derniereSonde ??= sonde();
         if (rang(cible) > rang(depuisSonde(derniereSonde.niveau))) return;
-        ls.set(CLE, cible);
+        poser('mesuree', cible);
         om.surRemontee?.(cible);
       };
       return {
@@ -249,12 +281,15 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
           const q = qualite();
           const med = mediane(images);
           fpsFenetre = med > 0 ? 1000 / med : null;
-          const lent = images.length < imagesMin ? rang(q) > 0 : !!palierSuivant(role(q), images, imagesMin);
+          const lent = bs
+            ? rang(q) > 0 && (images.length < imagesMin || fpsFenetre === null || fpsFenetre < bs.fpsMax)
+            : images.length < imagesMin ? rang(q) > 0 : !!palierSuivant(role(q), images, imagesMin);
           const duree = t;
           t = 0; images = [];
           lentes = lent ? lentes + 1 : 0;
-          if (lentes >= 2) {
-            lentes = 0; rapide = 0;
+          lentMs = lent ? lentMs + duree : 0;
+          if (bs ? lentMs >= bs.dureeMs : lentes >= 2) {
+            lentes = 0; lentMs = 0; rapide = 0;
             baisses.set(q, (baisses.get(q) ?? 0) + 1);
             surLent();
             return;
@@ -263,7 +298,7 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
           rapide = !lent && fpsFenetre !== null && fpsFenetre >= rem.fpsMin ? rapide + duree : 0;
           if (rapide >= rem.dureeMs) { rapide = 0; lentes = 0; remonter(q); }
         },
-        reinitialiser() { t = 0; images = []; lentes = 0; ignore = 0; fpsFenetre = null; rapide = 0; },
+        reinitialiser() { t = 0; images = []; lentes = 0; lentMs = 0; ignore = 0; fpsFenetre = null; rapide = 0; },
         fps: () => fpsFenetre,
       };
     },

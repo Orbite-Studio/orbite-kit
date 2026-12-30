@@ -108,6 +108,14 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
   Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.
 
+## 0.7.1 → version suivante (en préparation, pas encore publiée)
+
+- **Qualité, seuil de descente du jeu** (Frontière) : `baisse: { fpsMax: 48, dureeMs: 3000 }` dans `creerQualite`
+  (avec `mesure(…, { fenetreMs: 1000 })` pour une durée fine) au lieu de la règle du kit.
+- **Qualité, réglage gardé par le jeu** (Frontière : `frontiere.settings.v1`, `autoLevel`) :
+  `etatJeu: { lire: () => ({ choisie, mesuree }), ecrire: ({ choisie, mesuree }) => … }`. Les clés
+  `<prefixe>.qualiteChoisie` / `qualiteMesuree` ne sont alors plus utilisées : les joueurs gardent leur réglage.
+
 ## 0.7.0 → 0.7.1
 
 Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.1/orbite-kit-0.7.1.tgz"`.
