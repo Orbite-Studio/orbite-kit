@@ -1,0 +1,50 @@
+--- a/server/orbite.mjs
++++ b/server/orbite.mjs
+@@ -50,6 +50,22 @@
+   return { statut: 200, corps: { actif } };
+ }
+ 
++/**
++ * Passage au contrat v3 d'un appareil relié en v1 : orbitestudio.com lui remet un jeton d'appareil pour la même
++ * partie (même place, pas de nouveau rattachement). Ensuite, le jeu parle lui-même au site, sans ce relais.
++ * { compte, email, jeton } ; { revoque: true } si la partie n'est plus reliée.
++ */
++export async function jetonV3(compte, joueur, fetchFn = fetch) {
++  if (!orbiteActive()) return { statut: 503, corps: { erreur: 'Compte Orbite indisponible.' } };
++  if (!compteValide(compte) || !joueurValide(joueur)) return { statut: 400, corps: { erreur: 'paramètres invalides' } };
++  const { statut, corps } = await appel('/appareils/jeton', { method: 'POST', body: JSON.stringify({ compte, joueur, nom: 'Plume & Pixel (cet appareil)' }) }, fetchFn);
++  if (statut === 200 && typeof corps.jeton === 'string' && compteValide(corps.compte))
++    return { statut: 200, corps: { compte: corps.compte, email: String(corps.email || '').slice(0, 120), jeton: corps.jeton } };
++  if (statut === 404) return { statut: 200, corps: { revoque: true } };
++  if (statut === 401) console.log('[orbite] secret refusé par orbitestudio.com');
++  return { statut: 502, corps: { erreur: 'orbitestudio.com injoignable' } };
++}
++
+ /** Délie l'appareil (libère une des 3 places du compte Orbite). */
+ export async function delier(compte, joueur, fetchFn = fetch) {
+   if (!orbiteActive()) return { statut: 503, corps: { erreur: 'Compte Orbite indisponible.' } };
+--- a/server/index.mjs
++++ b/server/index.mjs
+@@ -8,7 +8,7 @@
+ import { achatsConfigures, verifierEtConfirmer } from './achats.mjs';
+ import { appareilValide, editionActive, ecrireAppareils, placePourAppareil, signerEdition, signerLien, verifierEdition, verifierLien } from './edition.mjs';
+ import { ipClient } from './ip-client.mjs';
+-import { delier, droits, ecrireSauvegarde, lireSauvegardes, orbiteActive, relier, supprimerSauvegarde } from './orbite.mjs';
++import { delier, droits, ecrireSauvegarde, jetonV3, lireSauvegardes, orbiteActive, relier, supprimerSauvegarde } from './orbite.mjs';
+ 
+ const PORT = Number(process.env.PORT ?? 8080);
+ const DIST = path.resolve(process.env.DIST ?? 'dist');
+@@ -543,6 +543,13 @@
+       }
+       return json(res, r.statut, r.corps);
+     }
++    // Passage au v3 : seulement avec un jeton de lien valable (jamais en « ancien mode ») : connaître le compte et
++    // l'appareil ne suffit pas pour obtenir un jeton d'appareil.
++    if (chemin === '/api/orbite/v3') {
++      if (!editionActive() || !verifierLien(lien, compte, joueur)) return json(res, 403, { erreur: 'lien invalide' });
++      const r = await jetonV3(compte, joueur);
++      return json(res, r.statut, r.corps);
++    }
+     if (chemin !== '/api/orbite/droits' && chemin !== '/api/orbite/delier') return json(res, 404, { erreur: 'introuvable' });
+     const controle = controleLien(compte, joueur, lien);
+     if (controle === 'faux') return json(res, 403, { erreur: 'lien invalide' });

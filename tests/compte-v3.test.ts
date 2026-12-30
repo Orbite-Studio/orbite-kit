@@ -187,6 +187,15 @@ describe('compte Orbite v3', () => {
     expect(delie).toBe(1);
   });
 
+  it('adopter : un jeton remis par le serveur du jeu (passage du v1) sert aussitôt', async () => {
+    const x = monter();
+    expect(x.compte.adopter({ compte: COMPTE, email: 'k***@gmail.com', jeton: '' })).toBe(false);
+    site.jetons.set('jeton-serveur', x.compte.appareil());
+    expect(x.compte.adopter({ compte: COMPTE, email: 'k***@gmail.com', jeton: 'jeton-serveur' })).toBe(true);
+    expect(x.compte.lien()).toEqual({ compte: COMPTE, email: 'k***@gmail.com', jeton: 'jeton-serveur' });
+    expect(await x.compte.verifier()).toBe('ok');
+  });
+
   it('délier : lien oublié tout de suite, jeton invalidé sur le site', async () => {
     const x = monter();
     await relier(x);

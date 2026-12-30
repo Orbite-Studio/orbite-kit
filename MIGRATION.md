@@ -53,18 +53,28 @@ change pas.
 - **Délier :** l'appel `/delier` part juste avant l'effacement du suivi et le retrait de l'achat, au lieu de juste
   après. L'état final est le même.
 
-## Suite : passage au contrat v3 (sans relais)
+## Suite : passage au contrat v3 (sans relais) — prêt, en attente du site
 
-Le compte Orbite passe à un contrat v3 : le jeu parle directement à orbitestudio.com, sans serveur relais. Le module
-`orbite-kit/compte-v3` (0.2.0) suit le contrat final (commit 1e849ca du site). Il a été vérifié de bout en bout
-contre l'API du site à ce commit, avec une base en mémoire : PKCE, droits, crédits, sauvegardes à deux appareils
-avec conflit, suppression, déliaison, jeton refusé. Pour Plume :
-- `src/orbite.ts` passe de `creerCompte` à `compteOrbite` ; `verifierDroits` lit `produits.includes('plume:complet')` ;
-- `src/nuage.ts` passe de `compte` à `transport: compte.sauvegardes` ; le reste ne change pas ;
-- les messages de `reprendreOrbite` lisent `message` quand le site en donne un (limite d'appareils), sinon le texte
-  habituel ;
-- **Appareils déjà reliés en v1 :** le relais actuel reste en place. Il faut encore trancher comment ils obtiennent
-  leur jeton v3 : par un échange côté serveur avec le secret du jeu, ou en reliant l'appareil de nouveau.
+Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du jeu avec le kit 0.2.0 : `tsc` passe,
+208 tests du jeu passent, plus 5 nouveaux tests v3 (`tests/orbite-v3.test.ts`).
+
+- `src/orbite.ts` et `src/nuage.ts`, mêmes exports qu'aujourd'hui :
+  - **Nouveau lien :** en v3, directement avec orbitestudio.com (PKCE, jeton d'appareil). Les droits se lisent dans
+    `produits.includes('plume:complet')`, et les sauvegardes passent en `Bearer`, sans relais.
+  - **Appareil relié en v1 :** au démarrage, `passerEnV3()` demande au serveur du jeu un jeton v3 pour la même
+    partie. Le parent n'a rien à faire. Si la partie a été déliée, le lien est oublié et l'achat retiré. Si le site ne
+    répond pas, le lien v1 reste en place et continue de passer par le relais.
+- `serveur.patch` (`git apply`) : route `POST /api/orbite/v3 { compte, joueur, lien }` dans `server/index.mjs` et
+  `jetonV3()` dans `server/orbite.mjs`. Elle exige un jeton de lien HMAC valable, sans « ancien mode » : connaître
+  le compte et l'appareil ne suffit pas. Elle appelle `POST /api/v1/appareils/jeton` du site avec le secret du jeu.
+- **À faire sur le site :** `POST /api/v1/appareils/jeton` (Bearer du secret du jeu, `{compte, joueur, nom}` →
+  `{compte, email, jeton}`, `404` si la partie est déliée), demandée à la session du site.
+- **Ordre :**
+  1. le site v3 en ligne, avec cette route ;
+  2. publier le kit 0.2.0 ;
+  3. dans Plume, `npm install` de l'adresse 0.2.0, puis copier les fichiers et appliquer `serveur.patch` ;
+  4. tester en préprod un appareil v1 existant et un nouveau lien ;
+  5. quelques semaines plus tard, une fois les appareils passés, retirer le relais v1.
 
 ## Pour les jeux suivants
 

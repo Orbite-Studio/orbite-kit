@@ -96,6 +96,11 @@ export interface CompteOrbite {
   credits(): Promise<CreditV3[] | null>;
   /** Le jeu a livré ces crédits (une fois chacun) : la boutique les note. Vrai si le site l'a confirmé. */
   confirmerCredits(ids: string[]): Promise<boolean>;
+  /**
+   * Range un lien obtenu autrement que par relier() : passage d'un appareil relié en v1 au v3, par le serveur du jeu
+   * (qui a le secret). Faux si le lien est incomplet.
+   */
+  adopter(lien: LienV3): boolean;
   /** Oublie le lien ici (aussitôt), puis prévient orbitestudio.com. */
   delier(): Promise<void>;
   /** Appelé aussitôt que le lien est oublié (délié ici ou révoqué). */
@@ -243,6 +248,11 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
       } catch {
         return { etat: 'injoignable' };
       }
+    },
+
+    adopter(l) {
+      if (!l || typeof l.compte !== 'string' || typeof l.jeton !== 'string' || !l.jeton) return false;
+      return ls.ecrireJson(o.cles.lien, { compte: l.compte, email: String(l.email ?? ''), jeton: l.jeton });
     },
 
     async verifier() {
