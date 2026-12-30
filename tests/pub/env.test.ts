@@ -11,3 +11,12 @@ describe('pub installée en paquet', () => {
     expect(vues).toEqual(['crazygames']);
   });
 });
+
+describe('pub : type et développement', () => {
+  it('Adaptateur exporté ; ?plateforme= pris en compte sous vitest sans passer dev', async () => {
+    const m = await import('../../src/pub/pub');
+    const a: import('../../src/pub/pub').Adaptateur = aucune();
+    expect(a.nom).toBe('aucune');
+    expect(m.detecterPlateforme('https://jeu.example/?plateforme=poki', undefined)).toBe('poki');
+  });
+});

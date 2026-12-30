@@ -145,6 +145,27 @@ void ecouterRetourApp({ compte, charger: () => import('@capacitor/app').then((m)
 
 `compte.terminerRetour(url)` accepte aussi directement l'adresse reçue par l'App Link.
 
+**Avis au bon moment** : `avis.compterSession()` au démarrage, puis `avis.proposer(version, mesurer)` après une
+réussite. Une fois par version, 30 jours entre deux demandes, après 3 sessions ou 3 jours (`regles`, `cle` :
+`orbite.note` par défaut). Envoie `note_demandee`. Règle pure : `noteOpportune(etat, version)`.
+
+**Mises à jour dans l'application** (Google Play In-App Updates) :
+
+```ts
+export const maj = creerMiseAJour({ charger: () => import('@capawesome/capacitor-app-update').then((m) => m.AppUpdate),
+  textes: { dispo: t('maj.dispo'), installer: t('maj.installer'), plusTard: t('maj.plus_tard'), prete: t('maj.prete'), redemarrer: t('maj.redemarrer') },
+  version: VERSION, mesurer: (n, p) => mesure.evenement(n, p), calme: () => !enPartie() });
+setTimeout(() => void maj.verifier(), 4000);
+```
+
+Bandeau discret hors partie ; écran bloquant de Google seulement pour une mise à jour publiée en priorité 5.
+
+**Install Referrer** (plugin natif `InstallReferrer` du jeu) :
+
+```ts
+void mesure.attendreReferrer(() => lireInstallReferrer({ charger: async () => registerPlugin<PluginReferrer>('InstallReferrer') }));
+```
+
 ### achats
 
 ```ts

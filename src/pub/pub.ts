@@ -5,7 +5,7 @@ import { peutPause, peutRecompense, REGLAGES, type EtatSession, type Moment, typ
 import { dansCapacitor, type Adaptateur, type Plateforme } from './adaptateurs/type.js';
 import { aucune } from './adaptateurs/aucune.js';
 
-export type { Profil, Moment, Plateforme };
+export type { Profil, Moment, Plateforme, Adaptateur };
 
 /** Issue de la dernière pub demandée, pour la mesure (pub_pause, pub_recompense) :
  *  montree (vue en entier), sans_pub (aucune annonce, pas prête, règles ou régie absente), refusee (le joueur a fermé
@@ -75,8 +75,16 @@ export interface Pub {
 /** Plateforme : variable de build VITE_PLATEFORME, sinon « admob » dans une app Capacitor native, sinon « aucune ».
  *  En développement seulement, ?plateforme=… dans l'URL la remplace : en production, ?plateforme=aucune suffisait
  *  à couper les pubs (portails, site, app). */
+/** Développement : import.meta.env.DEV du jeu, ou un test lancé par vitest (le kit installé n'est pas transformé par
+ *  Vite : import.meta.env y est vide). */
+const enDeveloppement = (): boolean => {
+  const dev = (import.meta as { env?: Record<string, unknown> }).env?.DEV;
+  if (dev !== undefined) return !!dev;
+  return !!(globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.VITEST;
+};
+
 export function detecterPlateforme(url: string = location.href, build: string | undefined = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PLATEFORME,
-  dev: boolean = !!(import.meta as { env?: Record<string, string | undefined> }).env?.DEV): Plateforme {
+  dev: boolean = enDeveloppement()): Plateforme {
   const valides: Plateforme[] = ['poki', 'crazygames', 'gamedistribution', 'h5', 'admob', 'aucune'];
   const q = dev ? new URL(url).searchParams.get('plateforme') as Plateforme | null : null;
   if (q && valides.includes(q)) return q;
@@ -114,7 +122,7 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
   const log = o.journal ?? (() => {});
   const reglage = borner(REGLAGES[o.profil], o.ajustements);
   const env = (o.env ?? (import.meta as { env?: Record<string, string | undefined> }).env ?? {}) as Env;
-  const plateforme = o.profil === 'enfants' ? 'aucune' : (o.plateforme ?? detecterPlateforme(globalThis.location?.href ?? 'http://localhost/', env.VITE_PLATEFORME, !!env.DEV));
+  const plateforme = o.profil === 'enfants' ? 'aucune' : (o.plateforme ?? detecterPlateforme(globalThis.location?.href ?? 'http://localhost/', env.VITE_PLATEFORME, env.DEV !== undefined ? !!env.DEV : enDeveloppement()));
 
   let ad: Adaptateur;
   try {

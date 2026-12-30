@@ -107,3 +107,9 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   Teinte : `new Mesure({ jeu: 'teinte', reprendre: { niveaux: 'niveau' }, hier: { niveau: 'niveaux_hier' }, … })`, puis
   `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
   Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.
+- **0.6.0 (compatible 0.5.0)**, demandes de la migration de Mosaïste. `src/natif/referrer.ts` → `lireInstallReferrer` ;
+  `src/natif/avis.ts` (`noteOpportune`, `compterSessionNote`, `proposerNote`) → `creerAvis(…).compterSession()` et
+  `.proposer()`, même clé `orbite.note` ; `src/natif/mise-a-jour.ts` → `creerMiseAJour(…).verifier()`, même clé
+  `orbite.maj.refus` et mêmes événements. Type `Adaptateur` exporté par `orbite-kit/pub`. Sous vitest,
+  `detecterPlateforme` voit le développement sans qu'on lui passe `dev`.
+
