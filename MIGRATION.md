@@ -56,10 +56,13 @@ change pas.
 ## Suite : passage au contrat v3 (sans relais)
 
 Le compte Orbite passe à un contrat v3 : le jeu parle directement à orbitestudio.com, sans serveur relais. Le module
-`orbite-kit/compte-v3` (0.2.0) le gère déjà. On le publiera quand les noms des routes du site seront confirmés ; ils
-sont réunis dans `ROUTES_V3`. Pour Plume :
+`orbite-kit/compte-v3` (0.2.0) suit le contrat final (commit 1e849ca du site). Il a été vérifié de bout en bout
+contre l'API du site à ce commit, avec une base en mémoire : PKCE, droits, crédits, sauvegardes à deux appareils
+avec conflit, suppression, déliaison, jeton refusé. Pour Plume :
 - `src/orbite.ts` passe de `creerCompte` à `compteOrbite` ; `verifierDroits` lit `produits.includes('plume:complet')` ;
 - `src/nuage.ts` passe de `compte` à `transport: compte.sauvegardes` ; le reste ne change pas ;
+- les messages de `reprendreOrbite` lisent `message` quand le site en donne un (limite d'appareils), sinon le texte
+  habituel ;
 - **Appareils déjà reliés en v1 :** le relais actuel reste en place. Il faut encore trancher comment ils obtiennent
   leur jeton v3 : par un échange côté serveur avec le secret du jeu, ou en reliant l'appareil de nouveau.
 

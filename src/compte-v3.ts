@@ -17,9 +17,13 @@ import { store as storeParDefaut, type Stockage } from './stockage.js';
 import type { Lieu, Reponse } from './compte.js';
 import type { Transport } from './sauvegarde.js';
 
+// Contrat v3 : « Contrat v3 » dans deploy/README-licences.md du dépôt orbitestudio.
 export const ROUTES_V3 = {
   lier: '/compte/lier/',
   echanger: '/api/v2/appareils/echanger',
+  appareil: '/api/v2/appareil',
+  credits: '/api/v2/credits',
+  confirmerCredits: '/api/v2/credits/confirmer',
   droits: '/api/v2/droits',
   delier: '/api/v2/delier',
   sauvegardes: '/api/v2/sauvegardes',
@@ -60,8 +64,17 @@ export interface OptionsCompteOrbite {
   maintenant?: () => number;
 }
 
-/** Retour d'orbitestudio.com. `raison` : `etat` (inattendu, falsifié ou trop vieux) ou `serveur`. */
-export type RetourV3 = { ok: true; lien: LienV3 } | { ok: false; raison: 'etat' | 'serveur'; erreur?: string; gerer?: string };
+/**
+ * Retour d'orbitestudio.com. `raison` : `etat` (inattendu, falsifié ou trop vieux) ou `serveur`.
+ * `code` : l'erreur du site (`code_invalide`, `limite_atteinte`, `trop_de_changements`, `jeu_inconnu`…) ;
+ * `message` et `gerer` : texte à montrer et lien vers « Mon compte », quand le site en donne (409, 429).
+ */
+export type RetourV3 =
+  | { ok: true; lien: LienV3 }
+  | { ok: false; raison: 'etat' | 'serveur'; code?: string; message?: string; gerer?: string };
+
+/** Un pack acheté sur la boutique, pas encore livré à la partie. */
+export interface CreditV3 { id: string; produit: string; quantite: number }
 
 /**
  * Droits du compte relié : `ok` avec les produits actifs (par exemple « plume:complet ») ; `aucun` sans compte relié ;
@@ -77,6 +90,12 @@ export interface CompteOrbite {
   /** Au démarrage : termine un rattachement revenant d'orbitestudio.com ; null s'il n'y en a pas. */
   terminerRetour(): Promise<RetourV3 | null>;
   droits(): Promise<DroitsV3>;
+  /** Le jeton est-il encore valable (GET /api/v2/appareil) ? Révoqué : lien oublié ici. */
+  verifier(): Promise<'ok' | 'aucun' | 'revoque' | 'injoignable'>;
+  /** Packs achetés pas encore confirmés ; null si non relié, révoqué ou injoignable. */
+  credits(): Promise<CreditV3[] | null>;
+  /** Le jeu a livré ces crédits (une fois chacun) : la boutique les note. Vrai si le site l'a confirmé. */
+  confirmerCredits(ids: string[]): Promise<boolean>;
   /** Oublie le lien ici (aussitôt), puis prévient orbitestudio.com. */
   delier(): Promise<void>;
   /** Appelé aussitôt que le lien est oublié (délié ici ou révoqué). */
@@ -202,11 +221,11 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
         ls.ecrireJson(o.cles.lien, nouveau);
         return { ok: true, lien: nouveau };
       }
-      const erreur = c.message ?? c.erreur ?? c.error;
       return {
         ok: false,
         raison: 'serveur',
-        ...(erreur !== undefined ? { erreur: String(erreur) } : {}),
+        ...(typeof c.error === 'string' ? { code: c.error } : {}),
+        ...(typeof c.message === 'string' ? { message: c.message } : {}),
         ...(typeof c.gerer === 'string' ? { gerer: c.gerer } : {}),
       };
     },
@@ -223,6 +242,40 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
         return { etat: 'ok', produits };
       } catch {
         return { etat: 'injoignable' };
+      }
+    },
+
+    async verifier() {
+      if (!lien()) return 'aucun';
+      try {
+        const r = await appelRelie(R.appareil);
+        if (!r) return 'revoque';
+        return r.ok ? 'ok' : 'injoignable';
+      } catch {
+        return 'injoignable';
+      }
+    },
+
+    async credits() {
+      if (!lien()) return null;
+      try {
+        const r = await appelRelie(R.credits);
+        if (!r?.ok || !Array.isArray(r.corps.credits)) return null;
+        return (r.corps.credits as Partial<CreditV3>[])
+          .filter((c) => c && typeof c.id === 'string' && typeof c.produit === 'string' && Number.isFinite(c.quantite))
+          .map((c) => ({ id: c.id as string, produit: c.produit as string, quantite: Number(c.quantite) }));
+      } catch {
+        return null;
+      }
+    },
+
+    async confirmerCredits(ids) {
+      if (!lien() || !ids.length) return false;
+      try {
+        const r = await appelRelie(R.confirmerCredits, { corps: { ids: ids.slice(0, 100) } });
+        return !!r?.ok;
+      } catch {
+        return false;
       }
     },
 

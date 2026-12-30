@@ -18,6 +18,8 @@ function fauxSite() {
   const appels: { methode: string; url: string; auth: string | null; corps: unknown }[] = [];
   let n = 0;
   let droits: { produit: string; actif: boolean }[] = [];
+  const credits = [{ id: 'cr-12345678', produit: 'tuileau:pieces-s', quantite: 400, cree_le: '2026-12-30T09:00:00Z' }];
+  const confirmes = new Set<string>();
   let enPanne = false;
   const rep = (statut: number, c: unknown) => new Response(JSON.stringify(c), { status: statut });
   const vue = (e: string) => { const l = lignes.get(e)!; return { emplacement: e, revision: l.revision, maj: l.maj, supprime: l.supprime, donnees: l.supprime ? null : l.data }; };
@@ -29,7 +31,8 @@ function fauxSite() {
     if (enPanne) throw new TypeError('Failed to fetch');
     if (url.pathname === '/api/v2/appareils/echanger') {
       const defi = codes.get(corps.code);
-      if (!defi || (await s256(corps.verificateur)) !== defi) return rep(400, { error: 'code_invalide', message: 'Ce lien a expiré.' });
+      if (!defi || (await s256(corps.verificateur)) !== defi) return rep(400, { error: 'code_invalide' });
+      if (jetons.size >= 3) return rep(409, { error: 'limite_atteinte', message: 'Trois appareils sont déjà reliés.', gerer: `${ORBITE}/compte/` });
       codes.delete(corps.code);
       const jeton = `jeton-${++n}`;
       jetons.set(jeton, corps.joueur);
@@ -37,7 +40,10 @@ function fauxSite() {
     }
     const jeton = h.get('authorization')?.replace(/^Bearer /, '') ?? '';
     if (!jetons.has(jeton)) return rep(401, { error: 'jeton_invalide' });
-    if (url.pathname === '/api/v2/droits') return rep(200, { droits });
+    if (url.pathname === '/api/v2/droits') return rep(200, { compte: COMPTE, droits });
+    if (url.pathname === '/api/v2/appareil') return rep(200, { jeu: 'plume', compte: COMPTE, joueur: jetons.get(jeton) });
+    if (url.pathname === '/api/v2/credits') return rep(200, { credits: credits.filter((c) => !confirmes.has(c.id)) });
+    if (url.pathname === '/api/v2/credits/confirmer') { for (const id of corps.ids) confirmes.add(id); return rep(200, { ok: true, confirmes: corps.ids.length }); }
     if (url.pathname === '/api/v2/delier') { jetons.delete(jeton); return rep(200, { ok: true }); }
     if (url.pathname === '/api/v2/sauvegardes' && (init.method ?? 'GET') === 'GET') return rep(200, { sauvegardes: [...lignes.keys()].map(vue) });
     const l = lignes.get(corps.emplacement);
@@ -138,7 +144,27 @@ describe('compte Orbite v3', () => {
     const u = new URL(x.lieu.assigne ?? '');
     const code = site.confirmer(await s256('un autre vérificateur'));
     x.lieu.search = `?orbite=retour&code=${code}&etat=${u.searchParams.get('etat')}`;
-    expect(await x.compte.terminerRetour()).toEqual({ ok: false, raison: 'serveur', erreur: 'Ce lien a expiré.' });
+    expect(await x.compte.terminerRetour()).toEqual({ ok: false, raison: 'serveur', code: 'code_invalide' });
+    expect(x.compte.lien()).toBeNull();
+  });
+
+  it('trop d’appareils reliés : code, message et lien « gérer » du site', async () => {
+    for (let i = 0; i < 3; i++) expect((await relier(monter()))?.ok).toBe(true);
+    expect(await relier(monter())).toEqual({ ok: false, raison: 'serveur', code: 'limite_atteinte', message: 'Trois appareils sont déjà reliés.', gerer: `${ORBITE}/compte/` });
+  });
+
+  it('vérifier le jeton ; crédits reçus puis confirmés une fois', async () => {
+    const x = monter();
+    expect(await x.compte.verifier()).toBe('aucun');
+    expect(await x.compte.credits()).toBeNull();
+    await relier(x);
+    expect(await x.compte.verifier()).toBe('ok');
+    expect(await x.compte.credits()).toEqual([{ id: 'cr-12345678', produit: 'tuileau:pieces-s', quantite: 400 }]);
+    expect(await x.compte.confirmerCredits(['cr-12345678'])).toBe(true);
+    expect(site.appels.at(-1)?.corps).toEqual({ ids: ['cr-12345678'] });
+    expect(await x.compte.credits()).toEqual([]);
+    site.jetons.clear();
+    expect(await x.compte.verifier()).toBe('revoque');
     expect(x.compte.lien()).toBeNull();
   });
 
@@ -206,6 +232,17 @@ describe('compte Orbite v3', () => {
     await a.s.synchroniser();
     expect(a.s.etat()).toEqual({ etat: 'delie' });
     expect(a.x.compte.lien()).toBeNull();
+  });
+
+  it('adresse conforme aux règles du site : retour sur « / », état et défi au bon format', async () => {
+    const x = monter();
+    await x.compte.relier();
+    const u = new URL(x.lieu.assigne ?? '');
+    expect(new URL(u.searchParams.get('retour') ?? '').pathname).toBe('/');
+    expect(u.searchParams.get('etat')).toMatch(/^[\w-]{8,128}$/);
+    expect(u.searchParams.get('defi')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const v = (JSON.parse(x.m.get('pp:orbite-retour') ?? '{}') as { verificateur: string }).verificateur;
+    expect(v).toMatch(/^[A-Za-z0-9._~-]{43,128}$/);
   });
 
   it('retour personnalisé (App Link Android) et routes remplaçables', async () => {

@@ -69,8 +69,16 @@ export const compte = compteOrbite({
 await compte.relier();                         // PKCE S256 : défi dans l'adresse, vérificateur gardé 30 min
 const r = await compte.terminerRetour();       // échange le code auprès d'orbitestudio.com → jeton d'appareil
 const d = await compte.droits();               // { etat: 'ok', produits: ['plume:complet'] } | aucun | revoque | injoignable
-creerSauvegarde({ transport: compte.sauvegardes, … });
+await compte.verifier();                       // jeton encore valable ? (GET /api/v2/appareil)
+const credits = await compte.credits();        // packs de pièces pas encore livrés → livrer, puis :
+await compte.confirmerCredits(credits.map((c) => c.id));
+const s = creerSauvegarde({ transport: compte.sauvegardes, … });
+compte.surDelie(() => s.oublier());            // révoqué ou délié : la sauvegarde passe à « inactif »
 ```
+
+Retour raté : `{ ok: false, raison: 'serveur', code }`, où `code` vaut `code_invalide`, `limite_atteinte`,
+`trop_de_changements`, etc. Le site ajoute `message` et `gerer` (lien vers « Mon compte ») pour les limites.
+Contrat : « Contrat v3 » dans `deploy/README-licences.md` du dépôt orbitestudio.
 
 Les routes sont dans `ROUTES_V3`, qu'on peut remplacer avec `routes`. Un jeton refusé (401) ou un appareil délié
 (404) fait oublier le lien ici.
