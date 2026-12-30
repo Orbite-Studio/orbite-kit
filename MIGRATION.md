@@ -145,6 +145,9 @@ Nouveau, au choix des jeux :
   `creerVerificateur({ …, abonnements: ['club'] })` (subscriptionsv2, `expire` renvoyé, raison `expire`). Le client
   demande une copie d'AchatsPlay qui gère les abonnements (celle de Palissandre) ou `pluginNativePurchases`. Frontière
   (TWA, Digital Goods API) n'a que la partie serveur.
+  Depuis la version suivante : `boutique.abonnementsLus()` (`true` / `false` illisible / `null` pas encore lue) et
+  `possedesConnus: () => [...]` (état d'avant le kit, lu une fois, cru jusqu'à une lecture réussie : Palissandre peut
+  passer `palissandre.club` et retirer `club-play.ts`).
 - **Mesure :** `migrer: (etat) => etat` avec `versionMigration` (une fois, même sur un état au format du kit :
   Survivors) ; `ancienRefusDansEtat: v => v === '0'` (Orbitum : ancien refus rangé sous la clé d'état).
 - **Polyfills pour les anciens Chrome** (Survivors) : `import 'orbite-kit/polyfills'` en première ligne de `main.ts`

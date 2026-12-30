@@ -191,3 +191,27 @@ describe('achats 0.7.1 : pluginNativePurchases et abonnements', () => {
     expect(await p.achats({ abonnements: ['club'] })).toEqual({ achats: [{ produit: 'complet', jeton: 'jeton-complet', etat: 'achete' }], abonnementsLus: false });
   });
 });
+
+describe('achats : état connu des abonnements (Palissandre, premier lancement avec le kit)', () => {
+  it('abonnementsLus() dit si la lecture a réussi ; possedesConnus garde le Club tant que la lecture échoue', async () => {
+    const st = memoire();
+    const hors = plugin([], undefined, false);
+    const b = creerBoutique<Id>({ prefixe: 'pal', produits: PRODUITS, test: false, stockage: st, natif: hors.p, verifier: async () => 'ok',
+      possedesConnus: () => ['club'] });
+    expect(b.abonnementsLus()).toBeNull();
+    await b.initAchats();
+    expect(b.abonnementsLus()).toBe(false);
+    expect(b.possede('club')).toBe(true);
+    // lecture réussie sans le Club : expiré, retiré ; possedesConnus n'est plus relu
+    const lu = plugin([], undefined, true);
+    const c = creerBoutique<Id>({ prefixe: 'pal', produits: PRODUITS, test: false, stockage: st, natif: lu.p, verifier: async () => 'ok',
+      possedesConnus: () => ['club'] });
+    await c.initAchats();
+    expect(c.abonnementsLus()).toBe(true);
+    expect(c.possede('club')).toBe(false);
+    const d = creerBoutique<Id>({ prefixe: 'pal', produits: PRODUITS, test: false, stockage: st, natif: hors.p, verifier: async () => 'ok',
+      possedesConnus: () => ['club'] });
+    await d.initAchats();
+    expect(d.possede('club')).toBe(false);
+  });
+});

@@ -139,6 +139,12 @@ export interface OptionsBoutique<P extends string> {
    */
   confiancePossedes?: boolean;
   /**
+   * Produits durables (définitifs, abonnements) que le jeu sait déjà possédés par son propre état d'avant le kit
+   * (Palissandre : palissandre.club). Lu une seule fois, au premier lancement avec cette option : ils sont crus
+   * jusqu'à leur première vérification, et un abonnement n'est retiré que par une lecture réussie des abonnements.
+   */
+  possedesConnus?: () => readonly string[];
+  /**
    * Le serveur du jeu détient l'état du jeu et crédite lui-même les achats (Corsaven) : l'application ne livre jamais
    * de pièces (aucun appel à surPieces, rien dans `<prefixe>.achats.livres`, pour un consommable comme pour un
    * définitif qui en donne) et ne consomme jamais (le serveur consomme après avoir crédité). Elle envoie seulement
@@ -162,6 +168,12 @@ export interface Boutique<P extends string> {
   /** Charge les prix, restaure les achats définitifs, livre les consommables en attente. */
   initAchats(): Promise<void>;
   possede(id: P): boolean;
+  /**
+   * La dernière lecture des abonnements chez Google Play a-t-elle réussi ? null : pas encore tentée (avant initAchats,
+   * ou catalogue sans abonnement) ; false : illisible (hors ligne), possede() garde alors l'état connu, qui peut
+   * manquer au premier lancement (voir possedesConnus).
+   */
+  abonnementsLus(): boolean | null;
   /** Prix localisé fourni par Google Play, ou null. */
   prix(id: P): string | null;
   /** Montant et devise donnés par Google Play, pour la mesure (événement « achat ») ; {} si inconnus. */
@@ -224,6 +236,21 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       for (const id of lire(K).filter(estProduit)) if (PRODUITS[id].type === 'definitif' && !verifies.has(id)) provisoires.add(id);
       ecrire(K_PROVISOIRES, [...provisoires]);
       try { stockage?.setItem(K_CONFIANCE, '1'); } catch { /* */ }
+    }
+  }
+  // possedesConnus, une seule fois : l'état du jeu d'avant le kit rejoint les possessions, à titre provisoire
+  const K_CONNUS = `${K}.connus`;
+  if (o.possedesConnus) {
+    let fait = true;
+    try { fait = stockage?.getItem(K_CONNUS) === '1'; } catch { /* */ }
+    if (!fait) {
+      let connus: string[] = [];
+      try { connus = [...(o.possedesConnus() ?? [])].filter((id): id is ProduitId => estProduit(id) && PRODUITS[id as ProduitId].type !== 'consommable'); } catch { /* */ }
+      if (connus.length) {
+        ecrire(K, [...new Set([...lire(K), ...connus])]);
+        if (verifier) { for (const id of connus) provisoires.add(id as ProduitId); ecrire(K_PROVISOIRES, [...provisoires]); }
+      }
+      try { stockage?.setItem(K_CONNUS, '1'); } catch { /* */ }
     }
   }
   let sansVerification = false;
@@ -351,16 +378,21 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     return 'achete';
   }
 
+  /** Dernière lecture des abonnements : null tant qu'aucune n'a été tentée. */
+  let dernierLu: boolean | null = null;
+
   async function restaurer() {
     if (!natif) return;
     let liste: AchatNatif[];
     let abonnementsLus = false;
+    if (ABONNEMENTS.length) dernierLu = false;
     restaurations++;
     try {
       try {
         const r = await natif.achats(ABONNEMENTS.length ? { consommables: CONSOMMABLES, abonnements: ABONNEMENTS } : { consommables: CONSOMMABLES });
         liste = r.achats;
         abonnementsLus = r.abonnementsLus === true;
+        if (ABONNEMENTS.length) dernierLu = abonnementsLus;
       } catch { return; /* Google Play injoignable : on garde l'état connu */ }
       if (!Array.isArray(liste)) return;
       await restaurerListe(liste, abonnementsLus);
@@ -422,6 +454,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       return init;
     },
     possede: id => !!PRODUITS[id] && actif(id),
+    abonnementsLus: () => dernierLu,
     prix: id => prixConnus.get(id) ?? null,
     tarif: id => tarifs.get(id) ?? {},
     async acheter(id) {
