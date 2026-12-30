@@ -87,7 +87,7 @@ function monter(m = new Map<string, string>(), o: Partial<OptionsCompteOrbite> =
 }
 
 describe('compte v3 : appli=1 et usage sauvegarde', () => {
-  afterEach(() => { delete (globalThis as { Capacitor?: unknown }).Capacitor; delete (globalThis as { getDigitalGoodsService?: unknown }).getDigitalGoodsService; });
+  afterEach(() => { delete (globalThis as { Capacitor?: unknown }).Capacitor; delete (globalThis as { getDigitalGoodsService?: unknown }).getDigitalGoodsService; try { (globalThis as { sessionStorage?: Storage }).sessionStorage?.removeItem('orbite.twa'); } catch { /* */ } });
   const appli = async (x: ReturnType<typeof monter>, mode?: 'connexion') => {
     await x.compte.relier(mode ? { mode } : undefined);
     return new URL(x.lieu.assigne ?? '').searchParams.get('appli');
@@ -108,6 +108,22 @@ describe('compte v3 : appli=1 et usage sauvegarde', () => {
     expect(await appli(monter(undefined, { natif: () => true }))).toBe('1');
     (globalThis as { getDigitalGoodsService?: unknown }).getDigitalGoodsService = () => null;
     expect(await appli(monter())).toBe('1');
+  });
+
+  it('boutiqueCachee : dans l\'appli, droits du site toujours lus (usage complet), web non', async () => {
+    const web = monter();
+    expect(web.compte.boutiqueCachee()).toBe(false);
+    const x = monter(undefined, { natif: () => true });
+    expect(x.compte.boutiqueCachee()).toBe(true);
+    expect(monter(undefined, { natif: () => true, appli: false }).compte.boutiqueCachee()).toBe(false);
+    expect(monter(undefined, { usage: 'sauvegarde' }).compte.boutiqueCachee()).toBe(true);
+    await x.compte.relier();
+    const u = new URL(x.lieu.assigne ?? '');
+    const code = site.confirmer(u.searchParams.get('defi') ?? '');
+    expect((await x.compte.terminerRetour(`https://plume.orbitestudio.com/?orbite=retour&code=${code}&etat=${u.searchParams.get('etat')}`))?.ok).toBe(true);
+    site.donner([{ produit: 'plume:complet', actif: true }]);
+    expect(await x.compte.droits()).toEqual({ etat: 'ok', produits: ['plume:complet'] });
+    expect((await x.compte.sauvegardes.ecrire('partie', 0, { n: 1 })).ok).toBe(true);
   });
 
   it('option appli : true ou false force', async () => {

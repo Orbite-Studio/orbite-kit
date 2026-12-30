@@ -108,14 +108,15 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
   Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.
 
-## Sauvegarde en ligne dans l'appli Android, sans boutique
+## Sauvegarde en ligne dans l'appli Android
 
-Pour une appli gratuite, ou dont les achats passent par Google Play : le compte Orbite y sert **seulement** à
-retrouver sa progression (changement de téléphone, appli réinstallée). Google Play interdit de mener vers une autre
-boutique ; la page de liaison et le jeu n'en montrent donc aucune. Demande le kit 0.7.2 ou plus, contrat v3
-(`orbite-kit/compte-v3`).
+Pour **toutes** les applis, gratuites ou payantes, que leurs achats passent par Google Play ou non : le compte Orbite
+y sert à retrouver sa progression (changement de téléphone, appli réinstallée). La sauvegarde ne dépend jamais d'un
+achat (le site ne vérifie que la liaison). Ce qui change dans une appli, c'est seulement qu'aucun lien ne mène à la
+boutique du site ni à « Mon compte » : Google Play interdit, dans l'appli, tout lien ou texte qui pousse à payer
+ailleurs. Kit 0.7.3 ou plus, contrat v3 (`orbite-kit/compte-v3`).
 
-**1. Le compte, en usage « sauvegarde ».**
+**1. Le compte.**
 
 ```ts
 import { compteOrbite } from 'orbite-kit/compte-v3';
@@ -125,20 +126,24 @@ const navigateur = pluginDe(() => import('@capacitor/browser'), 'Browser');
 export const compte = compteOrbite({
   jeu: 'ecluse', nom: 'Écluse (cet appareil)', prefixeAppareil: 'ec-',
   cles: { lien: 'ecluse.orbite', appareil: 'ecluse.appareil', retour: 'ecluse.orbite-retour' },
-  usage: 'sauvegarde',                                        // ni droits, ni crédits, ni boutique
   retourAppli: 'https://ecluse.orbitestudio.com/?orbite=retour', // App Link (dans l'app, l'origine est https://localhost)
   ouvrirAppli: ouvrirNavigateur(navigateur),                  // orbitestudio.com dans un onglet au-dessus du jeu
 });
 ```
 
-- `usage: 'sauvegarde'` : `droits()` rend `{ etat: 'ok', produits: [] }` et `credits()` `[]` sans appeler le site ;
-  `relier()` ajoute `appli=1` à /compte/lier/ (les deux modes, `lien` et `connexion`). Avec ce paramètre, la page
-  n'affiche ni boutique, ni « Mon compte », ni les autres jeux, ni les CGV, et parle de sauvegarde (FR, EN, ES, DE).
-- Sans `usage` (jeu qui vend aussi sur le site, version web) : `appli=1` est ajouté tout seul quand le jeu tourne
-  dans une appli (`natif()` ou TWA reconnue par `estTwa`). L'option `appli: true | false | () => boolean` force.
-- Dans le jeu, quand `compte.usage === 'sauvegarde'` (ou dans l'appli) : aucun lien vers la boutique ni vers
-  « Mon compte » ; seuls restent **Relier**, **Délier** et l'état des sauvegardes (`creerSauvegarde({ transport:
-  compte.sauvegardes, … })`, inchangé).
+Deux réglages distincts :
+- **Pas de boutique dans l'appli** (`appli`) : automatique dans une appli (`natif()`, ou TWA reconnue par `estTwa`).
+  `relier()` ajoute alors `appli=1` à /compte/lier/ (modes `lien` et `connexion`) : la page n'affiche ni boutique,
+  ni « Mon compte », ni les autres jeux, ni les CGV, et parle de sauvegarde (FR, EN, ES, DE). Dans le jeu, quand
+  `compte.boutiqueCachee()` est vrai : aucun lien vers la boutique du site ni vers « Mon compte », aucun texte
+  « achetez sur le site ». `appli: true | false | () => boolean` force.
+- **Lecture des droits du site** (`usage`) : par défaut (`complet`), `droits()` et `credits()` sont lus, aussi dans
+  l'appli. Google Play admet qu'une appli donne accès à un contenu acheté ailleurs (« consumption-only », Payments
+  policy), tant qu'elle n'y mène ni par un lien ni par un texte incitatif : un joueur qui a acheté sur le site garde
+  donc son achat dans l'appli. `usage: 'sauvegarde'` seulement pour un jeu qui ne vend rien sur le site (aucun appel
+  aux droits ni aux crédits) ; ce n'est pas le réglage des applis.
+
+Relier, Délier et les sauvegardes (`creerSauvegarde({ transport: compte.sauvegardes, … })`) sont les mêmes partout.
 
 **2. Le retour par App Link (Capacitor).** `npm i @capacitor/app @capacitor/browser`, puis `npx cap sync`.
 
@@ -169,12 +174,12 @@ sur « / ».
 **3. Cas TWA** (l'appli affiche le site du jeu) : rien de natif à faire. L'origine est déjà celle du jeu, le retour
 par défaut (`<origine>/?orbite=retour`) revient dans la TWA, et `appli=1` est ajouté dès que la TWA est reconnue
 (référent `android-app://`, `?source=twa` dans l'URL de lancement, ou Digital Goods API). Le plus sûr : lancer la TWA
-sur `/?source=twa` (ou mettre `usage: 'sauvegarde'` dans le build de l'appli).
+sur `/?source=twa` (ou mettre `appli: true` dans le build de l'appli).
 
 **4. À retirer dans le jeu.** Les tests `estNatif()` / `dansAppli()` qui coupent le compte : par exemple
 `compteDisponible = () => !estNatif()`, le bouton « Sauvegarde en ligne » caché dans l'appli, `creerSauvegarde` non
-créée hors web. Garder en revanche, dans l'appli, l'absence de tout lien vers la boutique du site et « Mon compte »
-(le mode `sauvegarde` du compte ne les affiche pas pour vous : c'est l'interface du jeu).
+créée hors web. Les remplacer par `compte.boutiqueCachee()` autour des seuls liens vers la boutique du site et « Mon compte » (le
+kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvegarde restent proposés dans l'appli.
 
 **5. Play Console, Sécurité des données.** Déclarer, en plus de l'existant :
 - *Informations personnelles → Adresse e-mail* : collectée (compte Orbite, sur orbitestudio.com), finalité
@@ -187,6 +192,14 @@ créée hors web. Garder en revanche, dans l'appli, l'absence de tout lien vers 
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
+## 0.7.2 → version suivante (en préparation, pas encore publiée)
+
+- **Compte v3, `boutiqueCachee()`** : vrai dans une appli (ou `appli: true`, ou usage `sauvegarde`) ; le jeu y cache
+  les seuls liens vers la boutique du site et « Mon compte ». La lecture des droits reste (usage `complet`), la
+  sauvegarde est toujours là. `usage: 'sauvegarde'` n'est plus présenté comme le réglage des applis gratuites : il
+  sert à un jeu qui ne vend rien sur le site. Guide renommé « Sauvegarde en ligne dans l'appli Android », pour toutes
+  les applis, payantes ou non.
+
 ## 0.7.1 → 0.7.2
 
 Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.2/orbite-kit-0.7.2.tgz"`.
@@ -198,10 +211,10 @@ Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com
   `<prefixe>.qualiteChoisie` / `qualiteMesuree` ne sont alors plus utilisées : les joueurs gardent leur réglage.
 - **Mesure, `connu` :** un joueur déjà connu n'a plus d'acquisition prise sur cette ouverture (source « inconnue »,
   comme un joueur d'avant la mesure). Baragouin peut retirer son état vide écrit à la main.
-- **Compte v3, usage « sauvegarde » et `appli=1`** : `compteOrbite({ usage: 'sauvegarde' })` pour un compte qui ne
-  sert qu'à la sauvegarde (ni droits ni crédits demandés, `compte.usage` pour cacher boutique et « Mon compte »), et
-  `appli=1` ajouté à /compte/lier/ dans une appli (natif ou TWA) ou en usage sauvegarde ; option `appli` pour forcer.
-  Voir « Sauvegarde en ligne dans l'appli Android, sans boutique ».
+- **Compte v3, `appli=1` et usage « sauvegarde »** : `appli=1` ajouté à /compte/lier/ dans une appli (natif ou TWA)
+  ou en usage sauvegarde ; option `appli` pour forcer. `compteOrbite({ usage: 'sauvegarde' })` : jeu qui ne vend rien
+  sur le site (ni droits ni crédits demandés). Voir « Sauvegarde en ligne dans l'appli Android » (0.7.3 : présentation
+  corrigée, `boutiqueCachee()`).
 
 ## 0.7.0 → 0.7.1
 

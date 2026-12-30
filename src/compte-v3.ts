@@ -68,10 +68,11 @@ export interface PartieV3 { joueur: string; nom?: string; maj?: string }
 export type ChoisirPartie = (parties: PartieV3[]) => string | null | undefined | Promise<string | null | undefined>;
 
 /**
- * `complet` (par défaut) : compte, boutique et sauvegardes. `sauvegarde` : le compte ne sert qu'à la sauvegarde en
- * ligne (appli gratuite, ou dont les achats passent par Google Play) : droits() et credits() n'appellent pas le site
- * (aucun produit, aucun crédit), relier() ajoute `appli=1` (page sans boutique) et le jeu n'affiche aucun lien vers la
- * boutique ni vers « Mon compte » (lire `compte.usage`).
+ * Ce que le jeu lit du compte. La sauvegarde en ligne ne dépend jamais d'un achat : elle est là dans les deux cas,
+ * dans le navigateur comme dans une appli, gratuite ou payante.
+ * `complet` (par défaut) : sauvegardes, plus droits() et credits() achetés sur orbitestudio.com.
+ * `sauvegarde` : pour un jeu qui ne vend rien sur le site ; droits() et credits() n'appellent pas le site (aucun
+ * produit, aucun crédit). Ce n'est pas le réglage des applis : dans une appli, c'est `appli` (voir boutiqueCachee).
  */
 export type UsageCompte = 'complet' | 'sauvegarde';
 
@@ -118,12 +119,13 @@ export interface OptionsCompteOrbite {
   retourAppli?: string;
   /** Dans l'app Capacitor ? (estNatif par défaut) : choisit `retourAppli` et `ouvrirAppli`. */
   natif?: () => boolean;
-  /** `complet` par défaut ; `sauvegarde` : compte pour la sauvegarde en ligne seulement (voir UsageCompte). */
+  /** `complet` par défaut ; `sauvegarde` : le jeu ne vend rien sur le site, droits et crédits non lus (UsageCompte). */
   usage?: UsageCompte;
   /**
    * Ajoute `appli=1` à l'adresse de /compte/lier/ (les deux modes) : la page n'affiche ni boutique, ni « Mon compte »,
-   * ni les autres jeux, ni les CGV, et parle de sauvegarde (règle Google Play). Par défaut : vrai dans une appli
-   * (`natif()` ou TWA reconnue, estTwa) et en usage `sauvegarde` ; true ou false force.
+   * ni les autres jeux, ni les CGV, et parle de sauvegarde (règle Google Play). Vaut aussi boutiqueCachee() : le jeu
+   * n'affiche alors aucun lien vers la boutique ni vers « Mon compte ». Par défaut : vrai dans une appli (`natif()` ou
+   * TWA reconnue, estTwa) et en usage `sauvegarde` ; true ou false force. Sans effet sur droits() et les sauvegardes.
    */
   appli?: boolean | (() => boolean);
   /**
@@ -172,8 +174,14 @@ export interface CreditV3 { id: string; produit: string; quantite: number }
 export type DroitsV3 = { etat: 'ok'; produits: string[] } | { etat: 'aucun' | 'revoque' | 'injoignable' };
 
 export interface CompteOrbite {
-  /** `sauvegarde` : n'afficher aucun lien vers la boutique ni vers « Mon compte » (voir UsageCompte). */
+  /** `sauvegarde` : droits et crédits du site non lus (voir UsageCompte). */
   readonly usage: UsageCompte;
+  /**
+   * Vrai dans une appli (ou option `appli`, ou usage `sauvegarde`) : le jeu n'affiche aucun lien vers la boutique du
+   * site ni vers « Mon compte », ni texte qui pousse à acheter hors de l'appli. Relier, délier, les sauvegardes et la
+   * lecture des droits restent (Google Play admet l'accès à un contenu acheté ailleurs, sans lien ni incitation).
+   */
+  boutiqueCachee(): boolean;
   appareil(): string;
   lien(): LienV3 | null;
   /**
@@ -361,6 +369,7 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
 
   return {
     usage,
+    boutiqueCachee: () => pageAppli(natif()),
     appareil,
     lien,
 
