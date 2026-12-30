@@ -27,6 +27,7 @@ describe('mesure (Baragouin)', () => {
     const r: Evenement[] = [];
     ouvrir(r, { connu: () => true }).session();
     expect(r[0]!.props.nouveau).toBe(false);
+    expect(r[0]!.props.source).toBe('inconnue');
     const s: Evenement[] = [];
     ouvrir(s).session();
     expect(s[0]!.props.nouveau).toBe(true);

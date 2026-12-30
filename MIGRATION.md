@@ -115,6 +115,8 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
 - **Qualité, réglage gardé par le jeu** (Frontière : `frontiere.settings.v1`, `autoLevel`) :
   `etatJeu: { lire: () => ({ choisie, mesuree }), ecrire: ({ choisie, mesuree }) => … }`. Les clés
   `<prefixe>.qualiteChoisie` / `qualiteMesuree` ne sont alors plus utilisées : les joueurs gardent leur réglage.
+- **Mesure, `connu` :** un joueur déjà connu n'a plus d'acquisition prise sur cette ouverture (source « inconnue »,
+  comme un joueur d'avant la mesure). Baragouin peut retirer son état vide écrit à la main.
 
 ## 0.7.0 → 0.7.1
 

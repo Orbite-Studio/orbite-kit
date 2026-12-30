@@ -98,7 +98,8 @@ export interface OptionsMesure {
   jourPartout?: boolean;
   /**
    * Joueur déjà connu du jeu sans état de mesure (il jouait avant la mesure, ou l'avait coupée) : vrai → la première
-   * « session » porte nouveau: false. Lu seulement quand le kit n'a encore aucun jour (Baragouin : reprendreSuivi).
+   * « session » porte nouveau: false et aucune acquisition (source « inconnue »). Lu seulement quand le kit n'a encore
+   * aucun jour (Baragouin : reprendreSuivi).
    */
   connu?: () => boolean;
   /** session_fin : « cumul » (par défaut) envoie le temps visible total de la session à chaque mise en arrière-plan ;
@@ -347,6 +348,8 @@ export class Mesure {
     let connu = false;
     if (!this.etat.jours.length && this.o.connu) try { connu = this.o.connu() === true; } catch { /* inconnu : nouveau */ }
     const nouveau = !this.etat.jours.length && !connu;
+    // déjà connu du jeu : pas acquis aujourd'hui, source « inconnue » comme un joueur d'avant la mesure (Baragouin)
+    if (connu) delete this.etat.acquisition;
     const premiere_du_jour = !this.etat.jours.includes(j);
     if (premiere_du_jour) {
       this.etat.jours.push(j);
