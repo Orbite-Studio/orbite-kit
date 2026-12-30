@@ -70,6 +70,12 @@ export interface OptionsMesure {
   partiesHier?: boolean;
   /** etape : champ « <type>: id » (vrai par défaut). Faux si le jeu envoie l'identifiant lui-même, sous un autre nom. */
   champEtape?: boolean;
+  /** Faux : pas de « <type>_du_jour » dans les fins, échecs et abandons d'étape, ni de partie_du_jour dans partie_fin
+   *  (ils restent dans les débuts). Vrai par défaut. */
+  duJourALaFin?: boolean;
+  /** Plateforme envoyée au collecteur, si le kit ne la reconnaît pas. Par défaut : « android » dans l'appli Capacitor
+   *  ou une TWA (référent android-app://, ou ?source=twa, retenu pour la session), « ios », sinon « web ». */
+  plateforme?: 'web' | 'android' | 'ios';
   /** Faux : rien ne part au collecteur (l'événement « orbite-mesure » reste émis sur window). Vrai par défaut, sauf
    *  sur un build ouvert en local (localhost, 127.0.0.1) hors application : coupé, sauf si VITE_MESURE_URL est donnée. */
   active?: boolean;
@@ -87,6 +93,8 @@ export class Mesure {
   private readonly o: OptionsMesure;
   /** Débuts d'étapes en cours (type:id → instant), pour la durée. */
   private readonly debuts = new Map<string, number>();
+  /** Champs de l'état que le kit ne connaît pas (Frontière : tuto) : gardés tels quels. */
+  private autres: Record<string, unknown> = {};
   /** Envoi au collecteur, et le réglage du joueur (Réglages → « Mesure d'audience anonyme »). */
   readonly envoi: Envoi;
   private debutPartie: number | null = null;
@@ -108,6 +116,11 @@ export class Mesure {
     for (const [champ, type] of Object.entries(o.reprendre ?? {})) {
       const ancien = e?.[champ];
       if (!etapes[type] && ancien && typeof ancien === 'object') etapes[type] = ancien as Record<string, number>;
+    }
+    if (e && typeof e === 'object') {
+      const { premier: _p, jours: _j, parties: _pa, etapes: _e, enCours: _c, signales: _s, acquisition: _a, ...reste } = e;
+      for (const champ of Object.keys(o.reprendre ?? {})) delete reste[champ];
+      this.autres = reste;
     }
     this.etat = e && typeof e.premier === 'number' && Array.isArray(e.jours)
       ? { premier: e.premier, jours: e.jours, parties: e.parties ?? {}, etapes, signales: e.signales ?? [], ...(e.enCours ? { enCours: e.enCours } : {}), ...(e.acquisition ? { acquisition: e.acquisition } : {}) }
@@ -190,7 +203,7 @@ export class Mesure {
   private sauver() {
     // reprendre : l'ancien champ est aussi écrit, pour qu'un retour à l'ancienne version du jeu garde ses compteurs
     const ancien = Object.fromEntries(Object.entries(this.o.reprendre ?? {}).map(([champ, type]) => [champ, this.etat.etapes?.[type] ?? {}]));
-    this.ls.set(this.cle, JSON.stringify({ ...ancien, ...this.etat }));
+    this.ls.set(this.cle, JSON.stringify({ ...this.autres, ...ancien, ...this.etat }));
   }
 
   private champsJeu(): Props {
@@ -246,7 +259,8 @@ export class Mesure {
   /** Durée calculée (secondes écoulées depuis partieDebut) sous dureeAuto ; le jeu peut la remplacer dans props. */
   partieFin(props: Props = {}) {
     const duree = this.debutPartie !== null ? Math.round((this.now() - this.debutPartie) / 1000) : 0;
-    this.emettre('partie_fin', { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1, [this.o.dureeAuto ?? 'duree_s']: duree, ...props });
+    const duJour: Props = this.o.duJourALaFin === false ? {} : { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1 };
+    this.emettre('partie_fin', { ...duJour, [this.o.dureeAuto ?? 'duree_s']: duree, ...props });
     this.debutPartie = null;
   }
 
@@ -283,7 +297,8 @@ export class Mesure {
     const duree = debut !== undefined
       ? { [this.o.dureeAuto ?? 'duree_s']: Math.max(0, Math.round((this.now() - debut) / 1000)), ...(ici === undefined ? { reprise: true } : {}) }
       : {};
-    this.emettre(`${type}_${etat}`, { ...this.idEtape(type, id), [`${type}_du_jour`]: parJour[j] ?? 1, ...duree, ...donnees });
+    const duJour: Props = this.o.duJourALaFin === false ? {} : { [`${type}_du_jour`]: parJour[j] ?? 1 };
+    this.emettre(`${type}_${etat}`, { ...this.idEtape(type, id), ...duJour, ...duree, ...donnees });
   }
 
   private idEtape(type: string, id: string | number): Props { return this.o.champEtape === false ? {} : { [type]: id }; }
@@ -374,7 +389,7 @@ export interface Envoi {
  * Envoi au collecteur : CustomEvent « orbite-mesure » sur window, puis sendBeacon vers COLLECTE dans les builds (site et
  * app Android), ou vers VITE_MESURE_URL si elle est donnée ; jamais si le joueur a coupé la mesure.
  */
-export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee' | 'active'>): Envoi {
+export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee' | 'active' | 'plateforme'>): Envoi {
   const ls = o.stockage ?? store;
   const CLE_ENVOI = o.cleEnvoi ?? `${o.jeu}.mesureEnvoi`;
   if (o.ancienneCleCoupee) {
@@ -399,7 +414,7 @@ export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | '
       if (o.active !== false && actif && url && typeof navigator !== 'undefined' && navigator.sendBeacon) {
         sessionTest ??= estSessionTest(pageNavigateur, ls);
         // aucun identifiant de joueur ni d'appareil : seulement le jeu, la plateforme et l'événement
-        navigator.sendBeacon(url, JSON.stringify({ jeu: o.jeu, plateforme: plateformeEnvoi(), ...marquerTest(pourCollecte(e), sessionTest) }));
+        navigator.sendBeacon(url, JSON.stringify({ jeu: o.jeu, plateforme: o.plateforme ?? plateformeEnvoi(), ...marquerTest(pourCollecte(e), sessionTest) }));
       }
       if (env.DEV) console.debug('[mesure]', e.nom, e.props);
     },
@@ -412,13 +427,25 @@ function buildLocal(): boolean {
   try { return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/.test(String(globalThis.location?.hostname ?? '')); } catch { return false; }
 }
 
+/** Appli Android en TWA (Trusted Web Activity) : référent android-app:// ou ?source=twa, retenu pour la session. */
+export function estTwa(): boolean {
+  try {
+    const ss = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    if (ss?.getItem('orbite.twa') === '1') return true;
+    const ref = String((globalThis as { document?: { referrer?: string } }).document?.referrer ?? '');
+    const twa = ref.startsWith('android-app://') || new URLSearchParams(String(globalThis.location?.search ?? '')).get('source') === 'twa';
+    if (twa) ss?.setItem('orbite.twa', '1');
+    return twa;
+  } catch { return false; }
+}
+
 type CapacitorGlobal = { isNativePlatform?: () => boolean; getPlatform?: () => string };
 const capacitor = () => (typeof window !== 'undefined' ? (window as { Capacitor?: CapacitorGlobal }).Capacitor : undefined);
 
 /** Plateforme envoyée : « android » dans l'app native, « ios » si Capacitor le dit, sinon « web » (portails compris). */
 function plateformeEnvoi(): 'web' | 'android' | 'ios' {
   const cap = capacitor();
-  if (cap?.isNativePlatform?.() !== true) return 'web';
+  if (cap?.isNativePlatform?.() !== true) return estTwa() ? 'android' : 'web';
   return cap.getPlatform?.() === 'ios' ? 'ios' : 'android';
 }
 

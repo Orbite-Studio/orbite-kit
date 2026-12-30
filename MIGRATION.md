@@ -127,7 +127,10 @@ en option ; voici ce que chaque jeu peut retirer de son code.
 6. **Mesure** : retirer les filtres faits dans `envoyer` :
    - `parties_hier` retiré à la main → `partiesHier: false` ;
    - `<type>: id` retiré à la main → `champEtape: false` ;
-   - coupure en build local → automatique, ou `active: false`.
+   - `<type>_du_jour` et `partie_du_jour` retirés des fins → `duJourALaFin: false` ;
+   - coupure en build local → automatique, ou `active: false` ;
+   - TWA (Écluse, Orbitum, ancienne Frontière) : envoyée en `android` d'elle-même, ou `plateforme: 'android'`.
+   Les champs inconnus de l'état (Frontière : `tuto`) sont gardés.
    Avec `reprendre`, l'ancien champ est de nouveau écrit, donc un retour en arrière du jeu garde ses compteurs. Une
    étape finie après un rechargement envoie sa durée, avec `reprise: true`.
 7. **Sauvegarde à un seul emplacement** (Teinte, Cartolette) : `emplacements: emplacementUnique({ lire, ecrire, vide, adopter })`

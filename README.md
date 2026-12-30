@@ -238,6 +238,11 @@ Un jeu qui avait d'autres clés les donne : `cle`, `cleEnvoi`. Autres options :
 Options 0.6.0, toutes facultatives :
 - `partiesHier: false` : pas de `parties_hier` dans `session` ; `champEtape: false` : pas de `<type>: id` dans les
   événements d'étape (le jeu envoie l'identifiant lui-même, sous son nom) ;
+- `duJourALaFin: false` : pas de `<type>_du_jour` dans les fins, échecs et abandons d'étape, ni de `partie_du_jour`
+  dans `partie_fin` (ils restent dans les débuts) ;
+- `plateforme: 'android'` pour forcer la plateforme envoyée ; une TWA est reconnue d'elle-même (référent
+  `android-app://` ou `?source=twa`, retenu pour la session) ;
+- les champs de l'état que le kit ne connaît pas (Frontière : `tuto`) sont gardés ;
 - `active: false` : rien ne part au collecteur. Un build ouvert en local (localhost, 127.0.0.1, hors application) ne
   l'envoie plus, sauf `active: true` ou `VITE_MESURE_URL` ;
 - une étape commencée avant un rechargement garde sa durée à la fin, avec `reprise: true` (jeu fermé compris) ;

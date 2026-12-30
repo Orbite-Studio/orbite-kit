@@ -86,6 +86,18 @@ describe('mesure', () => {
     expect(e.grilles).toEqual(e.etapes.grille);
     expect(e.grilles['5']).toBe(2);
   });
+  it('champs inconnus de l’état gardés ; duJourALaFin: false', () => {
+    const map = new Map<string, string>([['essai.mesure', JSON.stringify({ premier: 0, jours: [0], parties: {}, signales: [], tuto: { vu: true } })]]);
+    const recus: Evenement[] = [];
+    const m = ouvrir(map, () => Date.UTC(2026, 11, 30, 10), recus, { duJourALaFin: false });
+    m.partieDebut(); m.partieFin();
+    m.etape('niveau', 1, 'debut'); m.etape('niveau', 1, 'abandon');
+    expect(JSON.parse(map.get('essai.mesure')!).tuto).toEqual({ vu: true });
+    expect(recus[0]!.props).toHaveProperty('partie_du_jour');
+    expect(recus[1]!.props).not.toHaveProperty('partie_du_jour');
+    expect(recus[2]!.props).toHaveProperty('niveau_du_jour');
+    expect(recus[3]!.props).not.toHaveProperty('niveau_du_jour');
+  });
   describe('envoi', () => {
     afterEach(() => vi.unstubAllGlobals());
     const brancher = (hote: string) => {
@@ -98,6 +110,21 @@ describe('mesure', () => {
       return envois;
     };
     const e = { nom: 'session', props: {}, t: 1 };
+    it('TWA reconnue (référent android-app://, retenue pour la session) ; option plateforme', () => {
+      const corps: string[] = [];
+      brancher('jeu.orbitestudio.com');
+      const ss = new Map<string, string>();
+      vi.stubGlobal('sessionStorage', { getItem: (k: string) => ss.get(k) ?? null, setItem: (k: string, v: string) => void ss.set(k, v) });
+      vi.stubGlobal('document', { referrer: 'android-app://com.orbitestudio.ecluse/' });
+      vi.stubGlobal('navigator', { sendBeacon: (_u: string, d: string) => { corps.push(d); return true; } });
+      creerEnvoi({ jeu: 'x', env: { PROD: true } }).envoyer(e);
+      vi.stubGlobal('document', { referrer: '' });
+      creerEnvoi({ jeu: 'x', env: { PROD: true } }).envoyer(e);
+      ss.clear();
+      creerEnvoi({ jeu: 'x', env: { PROD: true } }).envoyer(e);
+      creerEnvoi({ jeu: 'x', env: { PROD: true }, plateforme: 'android' }).envoyer(e);
+      expect(corps.map((c) => JSON.parse(c).plateforme)).toEqual(['android', 'android', 'web', 'android']);
+    });
     it('active: false coupe ; build ouvert en local coupé, sauf active: true ou VITE_MESURE_URL', () => {
       let envois = brancher('jeu.orbitestudio.com');
       creerEnvoi({ jeu: 'x', env: { PROD: true }, active: false }).envoyer(e);
