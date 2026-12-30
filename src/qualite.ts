@@ -111,7 +111,7 @@ export function palierSuivant(q: Qualite, imagesMs: number[], imagesMin = 20): Q
 /** Paliers par défaut, du plus léger au plus riche. */
 export const PALIERS: readonly Qualite[] = ['legere', 'equilibree', 'riche'];
 
-export interface OptionsQualite<P extends string = Qualite> {
+export interface OptionsQualite<P extends string = Qualite, M extends string = never> {
   /** Préfixe des clés : « tuileau » → tuileau.qualiteMesuree, tuileau.qualiteChoisie. */
   prefixe: string;
   /** Vrai : revenir à « auto » garde la qualité retenue par la mesure (appareil trop lent). Faux par défaut : tout est remesuré. */
@@ -137,7 +137,11 @@ export interface OptionsQualite<P extends string = Qualite> {
    * a quitté `baissesMax` fois (1 par défaut) depuis le chargement de la page (pas de va-et-vient). Sans cette option, la
    * mesure ne fait que descendre (comme en 0.6.0).
    */
-  remontee?: { fpsMin: number; dureeMs: number; baissesMax?: number };
+  remontee?: {
+    fpsMin: number; dureeMs: number; baissesMax?: number;
+    /** Vrai : strictement au-dessus de `fpsMin` (Frontière : plus de 58 i/s) ; faux par défaut (au moins fpsMin). */
+    strict?: boolean;
+  };
   /**
    * Seuil de descente propre au jeu (Frontière : sous 48 i/s pendant 3 s) au lieu de la règle du kit (environ 50 i/s
    * pour le plus riche, 40 pour les paliers du milieu, sur deux fenêtres). Les fenêtres lentes s'additionnent jusqu'à
@@ -152,8 +156,14 @@ export interface OptionsQualite<P extends string = Qualite> {
    */
   etatJeu?: {
     lire(): { choisie?: string | null; mesuree?: string | null };
-    ecrire(e: { choisie: P | 'auto'; mesuree: P | null }): void;
+    ecrire(e: { choisie: P | M | 'auto'; mesuree: P | null }): void;
   };
+  /**
+   * Choix du joueur permis en plus des paliers, que l'auto n'atteint jamais (Frontière : 'performance', rendu sans
+   * WebGL). choisie() et effective() les rendent tels quels, et la mesure s'arrête (comme pour tout choix manuel).
+   * Acceptés aussi par ?qualite=… Sans doublon avec les paliers.
+   */
+  choixManuels?: readonly M[];
 }
 
 export interface OptionsMesure<P extends string = Qualite> {
@@ -163,6 +173,17 @@ export interface OptionsMesure<P extends string = Qualite> {
   ignorerDebutMs?: number;
   /** Sous ce nombre d'images dans une fenêtre, l'appareil est jugé trop lent (20). */
   imagesMin?: number;
+  /**
+   * Images par seconde d'une fenêtre : `mediane` (défaut) des durées d'image, ou `moyenne` (images ÷ temps, Frontière :
+   * des saccades régulières font descendre). Sert à `baisse`, `remontee` et fps() ; la règle par défaut du kit (sans
+   * `baisse`) reste sur la médiane.
+   */
+  calcul?: 'mediane' | 'moyenne';
+  /**
+   * Image de plus de 250 ms (onglet caché, pause, chargement) : `ignorer` (défaut) la saute ; `remettreAZero` repart
+   * de zéro comme reinitialiser() (fenêtre, fenêtres lentes, remontée), sans refaire le début ignoré (Frontière).
+   */
+  longueImage?: 'ignorer' | 'remettreAZero';
   /**
    * Avec l'option `remontee` : appelé après une remontée, avec le nouveau palier, déjà retenu (plafond()). Le jeu
    * applique effective(sonde) ou ce palier.
@@ -179,15 +200,17 @@ export interface MesureImages {
   fps(): number | null;
 }
 
-export interface ReglageQualite<P extends string = Qualite> {
+export interface ReglageQualite<P extends string = Qualite, M extends string = never> {
   /** Paliers du jeu, du plus léger au plus riche. */
   readonly paliers: readonly P[];
-  /** Choix du joueur : 'auto' (défaut) ou un niveau imposé. */
-  choisie(): P | 'auto';
+  /** Choix manuels en plus des paliers (option choixManuels). */
+  readonly choixManuels: readonly M[];
+  /** Choix du joueur : 'auto' (défaut), un niveau imposé ou un choix manuel. */
+  choisie(): P | M | 'auto';
   /** Revenir en auto oublie aussi ce que la mesure avait constaté. */
-  choisir(q: P | 'auto'): void;
+  choisir(q: P | M | 'auto'): void;
   /** Le choix du joueur, sinon la sonde plafonnée par la mesure (ou ?qualite=… en essai). */
-  effective(s: Sonde): P;
+  effective(s: Sonde): P | M;
   /** La mesure a constaté que ce niveau suffit. */
   retenirLent(q: P): void;
   /** Qualité retenue par la mesure (clé <prefixe>.qualiteMesuree), null si aucune. */
@@ -202,13 +225,18 @@ export interface ReglageQualite<P extends string = Qualite> {
   mesure(surLent: () => void, qualite: () => P, o?: OptionsMesure<P>): MesureImages;
 }
 
-export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): ReglageQualite<P> {
+export function creerQualite<P extends string = Qualite, M extends string = never>(o: OptionsQualite<P, M>): ReglageQualite<P, M> {
   const ls = o.stockage ?? store;
   const CLE = `${o.prefixe}.qualiteMesuree`, CHOIX = `${o.prefixe}.qualiteChoisie`;
   const paliers = (o.paliers ?? PALIERS) as readonly P[];
   if (paliers.length < 2 || new Set(paliers).size !== paliers.length) {
     throw new Error('orbite-kit/qualite : `paliers` demande au moins deux paliers, sans doublon.');
   }
+  const manuels = (o.choixManuels ?? []) as readonly M[];
+  if (new Set<string>([...paliers, ...manuels]).size !== paliers.length + manuels.length) {
+    throw new Error('orbite-kit/qualite : `choixManuels` sans doublon, ni avec les paliers.');
+  }
+  const estManuel = (v: unknown): v is M => typeof v === 'string' && manuels.includes(v as M);
   const rang = (q: P): number => paliers.indexOf(q);
   const est = (v: unknown): v is P => typeof v === 'string' && paliers.includes(v as P);
   const dernier = paliers.length - 1;
@@ -223,12 +251,12 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
   const lireJeu = () => { try { return o.etatJeu!.lire() ?? {}; } catch { return {}; } };
   const brut = (k: 'choisie' | 'mesuree'): string | null =>
     o.etatJeu ? (lireJeu()[k] ?? null) : ls.get(k === 'choisie' ? CHOIX : CLE);
-  const choisie = (): P | 'auto' => { const v = brut('choisie'); return est(v) ? v : 'auto'; };
+  const choisie = (): P | M | 'auto' => { const v = brut('choisie'); return est(v) || estManuel(v) ? v : 'auto'; };
   const plafond = (): P | null => { const v = brut('mesuree'); return est(v) ? v : null; };
-  const poser = (k: 'choisie' | 'mesuree', v: P | null): void => {
+  const poser = (k: 'choisie' | 'mesuree', v: P | M | null): void => {
     if (o.etatJeu) {
       const e = { choisie: choisie(), mesuree: plafond() };
-      if (k === 'choisie') e.choisie = v ?? 'auto'; else e.mesuree = v;
+      if (k === 'choisie') e.choisie = v ?? 'auto'; else e.mesuree = v as P | null;
       try { o.etatJeu.ecrire(e); } catch { /* état du jeu illisible : rien */ }
       return;
     }
@@ -241,12 +269,13 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
   const baisses = new Map<P, number>();
   return {
     paliers,
+    choixManuels: manuels,
     choisie,
     // « auto » repart de zéro (Tuileau), ou garde la qualité retenue par la mesure avec autoGardeMesure (Foodiedrawl)
     choisir(q) { if (q === 'auto') { poser('choisie', null); if (!o.autoGardeMesure) poser('mesuree', null); } else poser('choisie', q); },
     effective(s) {
       derniereSonde = s;
-      try { const q = new URLSearchParams(recherche()).get('qualite'); if (est(q)) return q; } catch { /* */ }
+      try { const q = new URLSearchParams(recherche()).get('qualite'); if (est(q) || estManuel(q)) return q; } catch { /* */ }
       const c = choisie();
       if (c !== 'auto') return c;
       const max = plafond(), appareil = depuisSonde(s.niveau);
@@ -260,7 +289,7 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
     mesure(surLent, qualite, om = {}) {
       const fenetre = om.fenetreMs ?? 2000, ignorer = om.ignorerDebutMs ?? 0, imagesMin = om.imagesMin ?? 20;
       const rem = o.remontee, baissesMax = Math.max(1, rem?.baissesMax ?? 1);
-      const bs = o.baisse;
+      const bs = o.baisse, moyenne = om.calcul === 'moyenne', remise = om.longueImage === 'remettreAZero';
       let lentMs = 0;
       let t = 0, images: number[] = [], lentes = 0, ignore = 0, fpsFenetre: number | null = null, rapide = 0;
       const remonter = (q: P): void => {
@@ -271,16 +300,18 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
         poser('mesuree', cible);
         om.surRemontee?.(cible);
       };
+      const zero = () => { t = 0; images = []; lentes = 0; lentMs = 0; rapide = 0; };
       return {
         image(dtMs) {
-          if (dtMs > 250 || choisie() !== 'auto') return;
+          if (choisie() !== 'auto') return;
+          if (dtMs > 250) { if (remise) zero(); return; }
           if (ignore < ignorer) { ignore += dtMs; return; }
           t += dtMs; images.push(dtMs);
           if (t < fenetre) return;
           // moins de 20 images en 2 s (moins de 10 images/s) : trop lent, palierSuivant ne sait pas conclure
           const q = qualite();
           const med = mediane(images);
-          fpsFenetre = med > 0 ? 1000 / med : null;
+          fpsFenetre = moyenne ? (t > 0 && images.length ? (images.length * 1000) / t : null) : med > 0 ? 1000 / med : null;
           const lent = bs
             ? rang(q) > 0 && (images.length < imagesMin || fpsFenetre === null || fpsFenetre < bs.fpsMax)
             : images.length < imagesMin ? rang(q) > 0 : !!palierSuivant(role(q), images, imagesMin);
@@ -295,10 +326,11 @@ export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): 
             return;
           }
           if (!rem) return;
-          rapide = !lent && fpsFenetre !== null && fpsFenetre >= rem.fpsMin ? rapide + duree : 0;
+          const assez = fpsFenetre !== null && (rem.strict ? fpsFenetre > rem.fpsMin : fpsFenetre >= rem.fpsMin);
+          rapide = !lent && assez ? rapide + duree : 0;
           if (rapide >= rem.dureeMs) { rapide = 0; lentes = 0; remonter(q); }
         },
-        reinitialiser() { t = 0; images = []; lentes = 0; lentMs = 0; ignore = 0; fpsFenetre = null; rapide = 0; },
+        reinitialiser() { zero(); ignore = 0; fpsFenetre = null; },
         fps: () => fpsFenetre,
       };
     },

@@ -199,6 +199,12 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
   sauvegarde est toujours là. `usage: 'sauvegarde'` n'est plus présenté comme le réglage des applis gratuites : il
   sert à un jeu qui ne vend rien sur le site. Guide renommé « Sauvegarde en ligne dans l'appli Android », pour toutes
   les applis, payantes ou non.
+- **Qualité (Frontière)** : `choixManuels: ['performance']` (choix du joueur hors paliers, rendu tel quel, mesure
+  arrêtée ; `creerQualite<P, 'performance'>`) ; `mesure(…, { calcul: 'moyenne' })` (images ÷ temps au lieu de la
+  médiane, pour baisse, remontée et fps()) ; `remontee: { …, strict: true }` (strictement au-dessus de fpsMin) ;
+  `mesure(…, { longueImage: 'remettreAZero' })` (image de plus de 250 ms : tout repart de zéro, au lieu de la sauter).
+  Onglet caché : la première image au retour dépasse 250 ms, ou appeler reinitialiser() sur visibilitychange.
+  Tout est en option : sans elles, rien ne change.
 
 ## 0.7.1 → 0.7.2
 
