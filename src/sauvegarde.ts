@@ -1,0 +1,361 @@
+// Sauvegarde en ligne de la progression, sur le compte Orbite relié (site seulement, comme le compte Orbite).
+// Tirée de Plume & Pixel (src/nuage.ts), sans rien de propre à un jeu : le jeu décrit ses emplacements, son format
+// et sa fusion ; ce module fait le suivi des révisions, l'envoi différé, les conflits et les suppressions.
+//
+// Contrat du site : « Sauvegardes » dans deploy/README-licences.md du dépôt orbitestudio. Le site range un document
+// JSON opaque par emplacement (20 au plus par compte et par jeu, 256 Ko chacun). Ce module y met
+// `{ format, [champ]: donnees }` ; seul le jeu lit `donnees`.
+//
+// Routes de l'API du jeu (relais vers orbitestudio.com, voir compte.ts), toutes en POST avec l'identité de l'appareil :
+//   {api}/sauvegardes            {}                                   → { sauvegardes: Distante[] } | { revoque: true }
+//   {api}/sauvegardes/ecrire     { emplacement, revision, donnees }   → { revision, maj } | 409 { sauvegarde }
+//   {api}/sauvegardes/supprimer  { emplacement, revision }            → { revision } | 409
+//
+// Envoi quelques secondes après chaque changement (`noterModification`), et à la mise en arrière-plan. Lecture au
+// démarrage, au retour sur l'app et au retour du réseau. Si deux appareils ont joué sans se voir, les deux versions
+// sont fusionnées par le jeu : rien n'est perdu.
+//
+// Gardé sur l'appareil (clé `cle`) : pour chaque emplacement, la révision lue en dernier et un compteur de
+// modifications pas encore envoyées ; les emplacements supprimés ici, à supprimer en ligne ; la dernière synchro.
+import { store as storeParDefaut, type Stockage } from './stockage.js';
+import type { Reponse } from './compte.js';
+
+interface Suivi {
+  /** Révision en ligne sur laquelle repose la version de l'appareil (0 : jamais envoyée). */
+  revision: number;
+  /** Modifications faites ici / déjà envoyées : différentes = à envoyer. */
+  local: number;
+  envoye: number;
+  /** Dernière modification ici (ms), pour savoir quelle version est la plus récente en cas de fusion. */
+  modifie: number;
+}
+interface Meta {
+  emplacements: Record<string, Suivi>;
+  /** Emplacements supprimés ici, à supprimer en ligne. */
+  supprimes: string[];
+  derniere?: string;
+}
+/** Une sauvegarde telle que le site la renvoie. */
+export interface Distante {
+  emplacement: string;
+  revision: number;
+  maj: string | null;
+  supprime: boolean;
+  donnees: Record<string, unknown> | null;
+}
+
+export type EtatSauvegarde =
+  | { etat: 'inactif' }
+  | { etat: 'synchro' }
+  | { etat: 'ok'; derniere: string }
+  | { etat: 'hors-ligne'; derniere?: string }
+  | { etat: 'delie' };
+
+/** Ce que la sauvegarde demande au compte Orbite (compte.ts le fournit). */
+export interface CompteRelie {
+  lien(): unknown;
+  postRelie(chemin: string, corps?: Record<string, unknown>): Promise<Reponse>;
+}
+
+/** Les emplacements du jeu (un par profil, ou un seul « principal »). */
+export interface Emplacements<T> {
+  /** Cet emplacement a-t-il sa place ici (profil existant) ? */
+  connu(emplacement: string): boolean;
+  /** La version d'ici, ou null s'il n'y en a pas. */
+  lire(emplacement: string): T | null;
+  /** Remplace la version d'ici (venue d'ailleurs ou fusionnée). */
+  ecrire(emplacement: string, donnees: T): void;
+  /** Emplacements d'ici à mettre en ligne s'ils n'y sont pas encore (le jeu écarte ceux qui sont vides). */
+  aEnvoyer(): string[];
+  /**
+   * Emplacement en ligne inconnu ici (appareil neuf, ou relié de nouveau) : le jeu lui fait une place.
+   * Renvoie `fusion` s'il y a fusionné une version d'ici (à renvoyer), `repris` s'il a pris la version en ligne telle quelle.
+   */
+  adopter(emplacement: string, distante: T): 'fusion' | 'repris';
+  /** Emplacement supprimé sur un autre appareil : vrai si le jeu l'a supprimé ici (il peut refuser : dernier profil). */
+  supprimer(emplacement: string): boolean;
+}
+
+export interface OptionsSauvegarde<T> {
+  /** Clé de stockage du suivi (par exemple « plume-et-pixel:nuage »). */
+  cle: string;
+  compte: CompteRelie;
+  emplacements: Emplacements<T>;
+  /** Version du format des données, rangée avec elles. */
+  format: number;
+  /** Nom du champ des données dans le document en ligne : « partie » par défaut. */
+  champ?: string;
+  /** Lit les données en ligne (`format` : celui qui les a écrites, pour migrer) ; null si illisibles. */
+  decoder(donnees: unknown, format: number | undefined): T | null;
+  /** `ici` et `distante` : deux versions du même emplacement ; `iciPlusRecent` : `ici` a été modifiée après. */
+  fusionner(ici: T, distante: T, iciPlusRecent: boolean): T;
+  /** Emplacements écrits ou supprimés ici par une synchro (l'écran peut se redessiner) ; aussi réglable par `demarrer`. */
+  auChangement?: (emplacements: string[]) => void;
+  /** Délai d'envoi après une modification (ms) : 4000 par défaut. */
+  delai?: number;
+  stockage?: Stockage;
+  /** Où écouter visibilitychange et online : globalThis par défaut (relu au démarrage). */
+  evenements?: () => Pick<EventTarget, 'addEventListener'> | null;
+  /** Horloge (ms) : Date.now par défaut. */
+  maintenant?: () => number;
+}
+
+export interface Sauvegarde {
+  /** Appareil relié à un compte Orbite (et donc sauvegardé en ligne) ? */
+  actif(): boolean;
+  etat(): EtatSauvegarde;
+  surEtat(f: (e: EtatSauvegarde) => void): () => void;
+  /** Synchronise tout de suite (une seule à la fois ; une demande pendant une synchro en relance une après). */
+  synchroniser(): Promise<void>;
+  /**
+   * Branche l'envoi à la mise en arrière-plan et la relecture au retour, puis synchronise.
+   * `auChangement` : emplacements écrits ou supprimés ici par une synchro (l'écran peut se redessiner).
+   * Rappelé une seconde fois : change seulement `auChangement` et synchronise.
+   */
+  demarrer(auChangement?: (emplacements: string[]) => void): void;
+  /** Le jeu vient d'enregistrer cet emplacement : il sera envoyé après `delai`. Sans effet si non relié. */
+  noterModification(emplacement: string): void;
+  /** Le jeu a supprimé cet emplacement ici : il le sera en ligne à la prochaine synchro. */
+  noterSuppression(emplacement: string): void;
+  /** Appareil délié : on oublie le suivi (les données restent ici ; reliées de nouveau, elles seront fusionnées). */
+  oublier(): void;
+}
+
+export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
+  const CLE = o.cle;
+  const CHAMP = o.champ ?? 'partie';
+  const DELAI = o.delai ?? 4000;
+  const ls = o.stockage ?? storeParDefaut;
+  const now = o.maintenant ?? (() => Date.now());
+  const emp = o.emplacements;
+
+  function lireMeta(): Meta {
+    const m = ls.json<Partial<Meta> | null>(CLE, null);
+    // illisible : on repart de zéro, la fusion évite toute perte
+    if (m && typeof m === 'object') return { emplacements: m.emplacements ?? {}, supprimes: m.supprimes ?? [], derniere: m.derniere };
+    return { emplacements: {}, supprimes: [] };
+  }
+  const ecrireMeta = (m: Meta) => void ls.ecrireJson(CLE, m);
+  const suivi = (m: Meta, e: string): Suivi => (m.emplacements[e] ??= { revision: 0, local: 0, envoye: 0, modifie: 0 });
+  /** Données lisibles d'une sauvegarde en ligne, ou null (supprimée, vide, illisible). */
+  const contenu = (d: Distante | null | undefined): T | null => {
+    const brut = d?.donnees?.[CHAMP];
+    if (!brut) return null;
+    const f = d?.donnees?.format;
+    return o.decoder(brut, typeof f === 'number' ? f : undefined);
+  };
+
+  const actif = () => !!o.compte.lien();
+
+  let etat: EtatSauvegarde = { etat: 'inactif' };
+  const abonnes = new Set<(e: EtatSauvegarde) => void>();
+  const changer = (e: EtatSauvegarde) => {
+    etat = e;
+    for (const f of [...abonnes]) f(e);
+  };
+
+  const appel = (chemin: string, corps: Record<string, unknown>) => o.compte.postRelie(`/sauvegardes${chemin}`, corps);
+
+  let quandChange: (emplacements: string[]) => void = o.auChangement ?? (() => {});
+  let enCours: Promise<void> | null = null;
+  let relancer = false;
+
+  function synchroniser(): Promise<void> {
+    if (!actif()) return Promise.resolve();
+    if (enCours) {
+      relancer = true;
+      return enCours;
+    }
+    enCours = (async () => {
+      do {
+        relancer = false;
+        await uneSynchro();
+      } while (relancer);
+    })().finally(() => {
+      enCours = null;
+    });
+    return enCours;
+  }
+
+  async function uneSynchro() {
+    changer({ etat: 'synchro' });
+    const touches = new Set<string>();
+    const ecrire = (e: string, d: T) => {
+      emp.ecrire(e, d);
+      touches.add(e);
+    };
+    try {
+      const r = await appel('', {});
+      if (r.corps.revoque) return changer({ etat: 'delie' });
+      if (r.statut !== 200 || !Array.isArray(r.corps.sauvegardes)) return changer({ etat: 'hors-ligne', derniere: lireMeta().derniere });
+      const distantes = r.corps.sauvegardes as Distante[];
+      const parEmplacement = new Map(distantes.map((d) => [d.emplacement, d]));
+
+      // 1. Emplacements supprimés ici.
+      let m = lireMeta();
+      for (const e of [...m.supprimes]) {
+        const d = parEmplacement.get(e);
+        if (d && !d.supprime) {
+          const s = await appel('/supprimer', { emplacement: e, revision: d.revision });
+          if (s.statut !== 200 && s.statut !== 409) continue; // réessayé à la prochaine synchro
+        }
+        parEmplacement.delete(e);
+        m = lireMeta();
+        m.supprimes = m.supprimes.filter((x) => x !== e);
+        delete m.emplacements[e];
+        ecrireMeta(m);
+      }
+
+      // 2. Ce qui est en ligne.
+      const aEnvoyer = new Set<string>();
+      for (const d of parEmplacement.values()) {
+        m = lireMeta();
+        // Emplacement inconnu du suivi (appareil relié de nouveau) : la version d'ici est fusionnée, jamais écrasée.
+        const connu = d.emplacement in m.emplacements;
+        const s = suivi(m, d.emplacement);
+        const sale = !connu || s.local !== s.envoye;
+        if (!emp.connu(d.emplacement)) {
+          if (d.supprime) continue;
+          const distante = contenu(d);
+          if (!distante) continue;
+          // Nouvel emplacement pour cet appareil : le jeu lui fait une place (et peut y fusionner une version d'ici).
+          const n: Suivi = { revision: d.revision, local: 0, envoye: 0, modifie: 0 };
+          if (emp.adopter(d.emplacement, distante) === 'fusion') {
+            n.local = 1;
+            aEnvoyer.add(d.emplacement);
+          }
+          touches.add(d.emplacement);
+          m.emplacements[d.emplacement] = n;
+          ecrireMeta(m);
+          continue;
+        }
+        if (d.revision === s.revision && connu) {
+          if (sale) aEnvoyer.add(d.emplacement);
+          continue;
+        }
+        // Quelqu'un a écrit depuis notre dernière lecture.
+        if (d.supprime) {
+          if (sale) {
+            s.revision = d.revision; // modifié ici depuis : on le remet en ligne
+            s.local = Math.max(s.local, s.envoye + 1);
+            aEnvoyer.add(d.emplacement);
+            ecrireMeta(m);
+          } else if (emp.supprimer(d.emplacement)) {
+            delete m.emplacements[d.emplacement];
+            ecrireMeta(m);
+            touches.add(d.emplacement);
+          }
+          continue;
+        }
+        const distante = contenu(d);
+        if (!distante) continue;
+        const ici = emp.lire(d.emplacement);
+        ecrire(d.emplacement, sale && ici ? o.fusionner(ici, distante, s.modifie > Date.parse(d.maj ?? '')) : distante);
+        s.revision = d.revision;
+        if (sale) {
+          s.local = Math.max(s.local, s.envoye + 1);
+          aEnvoyer.add(d.emplacement);
+        }
+        ecrireMeta(m);
+      }
+
+      // 3. Emplacements de cet appareil pas encore en ligne.
+      for (const e of emp.aEnvoyer()) {
+        if (parEmplacement.has(e)) continue;
+        m = lireMeta();
+        const s = suivi(m, e);
+        s.revision = 0;
+        s.local = Math.max(s.local, s.envoye + 1);
+        ecrireMeta(m);
+        aEnvoyer.add(e);
+      }
+
+      // 4. Envoi. En cas de conflit (un autre appareil a écrit entre-temps) : fusion, puis un nouvel essai.
+      for (const e of aEnvoyer) for (let essai = 0; essai < 3; essai++) {
+        const donnees = emp.connu(e) ? emp.lire(e) : null;
+        if (!donnees) break;
+        m = lireMeta();
+        const local = suivi(m, e).local;
+        const w = await appel('/ecrire', { emplacement: e, revision: suivi(m, e).revision, donnees: { format: o.format, [CHAMP]: donnees } });
+        if (w.statut === 200 && typeof w.corps.revision === 'number') {
+          m = lireMeta();
+          const t = suivi(m, e);
+          t.revision = w.corps.revision;
+          t.envoye = local; // modifié pendant l'envoi : reste à envoyer
+          ecrireMeta(m);
+          if (t.local !== t.envoye) relancer = true;
+          break;
+        }
+        const actuelle = w.corps.sauvegarde as Distante | null | undefined;
+        if (w.statut !== 409 || actuelle === undefined) break; // hors ligne ou refusé : prochaine synchro
+        m = lireMeta();
+        const t = suivi(m, e);
+        t.revision = actuelle?.revision ?? 0;
+        const distante = actuelle && !actuelle.supprime ? contenu(actuelle) : null;
+        if (distante) ecrire(e, o.fusionner(donnees, distante, t.modifie > Date.parse(actuelle?.maj ?? '')));
+        ecrireMeta(m);
+      }
+
+      m = lireMeta();
+      m.derniere = new Date(now()).toISOString();
+      ecrireMeta(m);
+      changer({ etat: 'ok', derniere: m.derniere });
+    } catch {
+      changer({ etat: 'hors-ligne', derniere: lireMeta().derniere });
+    } finally {
+      if (touches.size) quandChange([...touches]);
+    }
+  }
+
+  let minuteur: ReturnType<typeof setTimeout> | undefined;
+  function programmer(delai = DELAI) {
+    clearTimeout(minuteur);
+    minuteur = setTimeout(() => void synchroniser(), delai);
+  }
+
+  let demarre = false;
+
+  return {
+    actif,
+    etat: () => etat,
+    surEtat(f) {
+      abonnes.add(f);
+      return () => void abonnes.delete(f);
+    },
+    synchroniser,
+
+    demarrer(auChangement) {
+      if (auChangement) quandChange = auChangement;
+      if (demarre) return void synchroniser();
+      demarre = true;
+      const cible = o.evenements ? o.evenements() : (globalThis as unknown as Pick<EventTarget, 'addEventListener'>);
+      // Mise en arrière-plan : on envoie sans attendre. Retour : on relit ce que les autres appareils ont fait.
+      cible?.addEventListener?.('visibilitychange', () => actif() && programmer(0));
+      cible?.addEventListener?.('online', () => actif() && programmer(0));
+      void synchroniser();
+    },
+
+    noterModification(e) {
+      if (!actif()) return;
+      const m = lireMeta();
+      const s = suivi(m, e);
+      s.local++;
+      s.modifie = now();
+      ecrireMeta(m);
+      programmer();
+    },
+
+    noterSuppression(e) {
+      const m = lireMeta();
+      if (!m.supprimes.includes(e)) m.supprimes.push(e);
+      delete m.emplacements[e];
+      ecrireMeta(m);
+      if (actif()) programmer(0);
+    },
+
+    oublier() {
+      ls.remove(CLE);
+      changer({ etat: 'inactif' });
+    },
+  };
+}
