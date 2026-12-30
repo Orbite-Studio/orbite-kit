@@ -131,8 +131,8 @@ Corrections, rien à changer dans les jeux :
 Nouveau, au choix des jeux :
 - **Compte v3, mode connexion** (Écluse, Tuileau) : `relier({ mode: 'connexion' })` avec
   `choisirPartie: (parties) => joueur | null` ; au retour, l'appareil reprend une partie existante du compte, sans
-  prendre de place (`appareil()` la rend). **Demande un changement du site** (route `appareils/connexion` et
-  `appareils/reprendre`, contrat en tête de `compte-v3.ts`) : ne pas l'activer avant.
+  prendre de place (`appareil()` la rend). Routes du site `appareils/connexion` et `appareils/reprendre` en
+  production depuis le 30/12/2026 (contrat en tête de `compte-v3.ts`).
 - **Compte v3, retour dans l'appli Android** (Guinguelune) : `retourAppli: 'https://<jeu>.orbitestudio.com/'` (adresse
   App Link, utilisée dans l'appli) et `ouvrirAppli: (url) => ouvrirNavigateur(charger)(url)` ;
   `ecouterRetourApp({ …, navigateur })` ferme l'onglet au retour. Filtre d'intention du manifeste : voir le JSDoc.

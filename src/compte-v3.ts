@@ -15,8 +15,8 @@
 // Aucun état au niveau du module : tout vit dans l'objet rendu par compteOrbite (relu à chaque appel).
 //
 // Mode « connexion » (0.7.0, option) : un second appareil reprend une partie déjà reliée au compte, au lieu de prendre
-// une place de plus (Écluse, Tuileau : un identifiant par appareil). Contrat attendu du site (pas encore en place au
-// 30/12/2026 : la page refuse `defi` avec mode=connexion, et l'échange de connexion n'existe qu'en v1, avec le secret) :
+// une place de plus (Écluse, Tuileau : un identifiant par appareil). Contrat du site (en production depuis le
+// 30/12/2026, site 1f9bdd7 ; décrit aussi dans deploy/README-licences.md, « Mode connexion ») :
 //
 //   1. {orbite}/compte/lier/?jeu=<id>&mode=connexion&etat=<nonce>&retour=<URL du jeu>&defi=<S256 du vérificateur>
 //      → retour sur `retour` avec ?code=…&etat=… (code de connexion, usage unique, 5 minutes).
