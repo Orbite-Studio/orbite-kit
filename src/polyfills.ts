@@ -124,6 +124,17 @@ export function installerPolyfills(): string[] {
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   });
 
+  // replaceChildren (Chrome 86) : Element, Document, DocumentFragment (Enluminure, PixiJS)
+  type Parent = { lastChild: unknown; removeChild(n: unknown): unknown; append(...n: unknown[]): void };
+  function replaceChildren(this: Parent, ...noeuds: unknown[]) {
+    while (this.lastChild) this.removeChild(this.lastChild);
+    this.append(...noeuds);
+  }
+  for (const nom of ['Element', 'Document', 'DocumentFragment']) {
+    const c = g[nom] as { prototype?: object } | undefined;
+    if (c?.prototype) ajout(`${nom}.prototype.replaceChildren`, c.prototype, 'replaceChildren', replaceChildren);
+  }
+
   return faits;
 }
 

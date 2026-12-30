@@ -149,7 +149,8 @@ Nouveau, au choix des jeux :
   Survivors) ; `ancienRefusDansEtat: v => v === '0'` (Orbitum : ancien refus rangé sous la clé d'état).
 - **Polyfills pour les anciens Chrome** (Survivors) : `import 'orbite-kit/polyfills'` en première ligne de `main.ts`
   (globalThis, at, Object.hasOwn/fromEntries, findLast, replaceAll, Promise.allSettled, AbortSignal.timeout,
-  crypto.randomUUID). La syntaxe `??=` du kit demande `build.target` ≥ `chrome85` ou `es2020` dans Vite.
+  crypto.randomUUID, et depuis la version suivante replaceChildren sur Element/Document/DocumentFragment, Chrome 86 :
+  Enluminure, PixiJS). La syntaxe `??=` du kit demande `build.target` ≥ `chrome85` ou `es2020` dans Vite.
 - **Qualité :** `paliers: ['tres-legere', 'legere', 'equilibree', 'riche', 'ultra']` et
   `remontee: { fpsMin: 55, dureeMs: 20000, baissesMax: 2 }` (Frontière) ; `inferieur`, `superieur`, `surRemontee`.
 - **Hasard :** `graineBrassee` et `hasardLehmer` (mêmes suites que Frontière, client et serveur) ; `graineCogito` (même
