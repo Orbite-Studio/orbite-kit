@@ -33,6 +33,8 @@ export interface OptionsPub {
   horloge?: () => number;
   /** Durée max d'une pub de pause avant reprise forcée du jeu (ms, 45 s par défaut). */
   delaiMaxPubMs?: number;
+  /** Initialisation de la régie au-delà de laquelle le jeu part sans pub (ms) : 15 s, aucune limite pour AdMob. */
+  delaiInitMs?: number;
   /** Durée max d'une pub récompensée avant reprise forcée (ms). 90 s par défaut (delaiMaxPubMs s'applique aussi s'il
    *  est donné et pas celui-ci) : une vidéo récompensée de portail dépasse parfois 45 s, et couper avant la fin ferait perdre la récompense. */
   delaiMaxRecompenseMs?: number;
@@ -107,13 +109,15 @@ async function fabriqueParDefaut(p: Plateforme, env: Env): Promise<Adaptateur> {
 
 /** Les ajustements d'un jeu peuvent seulement rendre la pub plus rare, jamais plus fréquente. */
 export function borner(base: Reglage, aj: Partial<Reglage> = {}): Reglage {
+  // une valeur qui n'est pas un nombre fini (Number(undefined) = NaN) est ignorée : elle supprimerait la règle
+  const n = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   return {
     pausesAutorisees: base.pausesAutorisees && (aj.pausesAutorisees ?? true),
     recompensesAutorisees: base.recompensesAutorisees && (aj.recompensesAutorisees ?? true),
-    delaiInitialMs: Math.max(base.delaiInitialMs, aj.delaiInitialMs ?? 0),
-    ecartPausesMs: Math.max(base.ecartPausesMs, aj.ecartPausesMs ?? 0),
-    niveauxEntrePauses: Math.max(base.niveauxEntrePauses, aj.niveauxEntrePauses ?? 0),
-    ecartRecompensesMs: Math.max(base.ecartRecompensesMs, aj.ecartRecompensesMs ?? 0),
+    delaiInitialMs: Math.max(base.delaiInitialMs, n(aj.delaiInitialMs)),
+    ecartPausesMs: Math.max(base.ecartPausesMs, n(aj.ecartPausesMs)),
+    niveauxEntrePauses: Math.max(base.niveauxEntrePauses, n(aj.niveauxEntrePauses)),
+    ecartRecompensesMs: Math.max(base.ecartRecompensesMs, n(aj.ecartRecompensesMs)),
   };
 }
 
@@ -127,7 +131,15 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
   let ad: Adaptateur;
   try {
     ad = await (o.fabrique ?? ((p: Plateforme) => fabriqueParDefaut(p, env)))(plateforme);
-    await ad.init();
+    // une régie qui ne répond jamais ne bloque pas le démarrage du jeu (pas de délai pour AdMob : le formulaire de
+    // consentement attend le joueur)
+    const delaiInit = o.delaiInitMs ?? (ad.nom === 'admob' ? 0 : 15_000);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await (delaiInit > 0
+        ? Promise.race([ad.init(), new Promise<never>((_, non) => { t = setTimeout(() => non(new Error('init trop longue')), delaiInit); })])
+        : ad.init());
+    } finally { clearTimeout(t); }
   } catch (e) {
     log(`[pub] ${plateforme} indisponible (${(e as Error).message}) : le jeu continue sans pub`);
     ad = aucune();
@@ -156,16 +168,20 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
     issue: (r: T, demarree: boolean) => ResultatPub): Promise<T> {
     pubEnCours = true;
     let enPause = false;
-    const debut = () => { if (!enPause) { enPause = true; o.surPause(); } };
     let expire = false;
+    // une pub qui démarre après le délai maximum ne remet pas le jeu en pause : personne ne le relancerait
+    const debut = () => { if (!enPause && !expire) { enPause = true; o.surPause(); } };
+    let minuteur: ReturnType<typeof setTimeout> | undefined;
     try {
-      const r = await Promise.race([f(debut), new Promise<T>(ok => setTimeout(() => { expire = true; ok(siEchec); }, delaiMax))]);
+      const r = await Promise.race([f(debut), new Promise<T>(ok => { minuteur = setTimeout(() => { expire = true; ok(siEchec); }, delaiMax); })]);
       bilan = { regie: ad.nom, resultat: expire ? 'echec' : issue(r, enPause) };
       return r;
     } catch {
       bilan = { regie: ad.nom, resultat: 'echec' };
       return siEchec;
     } finally {
+      clearTimeout(minuteur);
+      expire = true;
       pubEnCours = false;
       if (enPause) o.surReprise();
     }

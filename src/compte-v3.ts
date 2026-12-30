@@ -198,6 +198,19 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
   }
   const revoque: Reponse = { ok: true, statut: 200, corps: { revoque: true } };
 
+  /**
+   * L'adresse est-elle le retour d'orbitestudio.com ? Par défaut ?orbite=retour. Avec `retour` donné (App Link
+   * https://jeu/retour) : son chemin et ses paramètres, avec code ou etat.
+   */
+  function estRetour(chemin: string, p: URLSearchParams): boolean {
+    if (!o.retour) return p.get('orbite') === 'retour';
+    let r: URL;
+    try { r = new URL(o.retour); } catch { return p.get('orbite') === 'retour'; }
+    if (r.pathname.replace(/\/+$/, '') !== chemin.replace(/\/+$/, '')) return false;
+    for (const [k, v] of r.searchParams) if (p.get(k) !== v) return false;
+    return p.has('etat');
+  }
+
   return {
     appareil,
     lien,
@@ -216,12 +229,14 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
     async terminerRetour(url?: string) {
       let p: URLSearchParams;
       if (url !== undefined) {
-        try { p = new URL(url).searchParams; } catch { return null; }
-        if (p.get('orbite') !== 'retour') return null;
+        let u: URL;
+        try { u = new URL(url); } catch { return null; }
+        p = u.searchParams;
+        if (!estRetour(u.pathname, p)) return null;
       } else {
         const l = lieu();
         p = new URLSearchParams(l.search);
-        if (p.get('orbite') !== 'retour') return null;
+        if (!estRetour(l.pathname, p)) return null;
         l.nettoyer(l.pathname);
       }
       const attendu = ls.json<{ etat?: string; verificateur?: string; t?: number } | null>(o.cles.retour, null);

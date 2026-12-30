@@ -315,6 +315,14 @@ export class Mesure {
 /** Collecteur du studio (dépôt Orbite-Studio/mesure) : aucune IP lue ni gardée, événements effacés après 13 mois. */
 export const COLLECTE = 'https://mesure.orbitestudio.com/v1/evenements';
 
+/** Message d'erreur sans donnée du joueur : adresses (jetons en paramètre), e-mails et longues suites de chiffres. */
+export function nettoyerMessage(m: string): string {
+  return String(m)
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>)]+/gi, (u) => { try { const x = new URL(u); return `${x.origin}${x.pathname}`; } catch { return '<url>'; } })
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '<email>')
+    .replace(/\d{6,}/g, '<n>');
+}
+
 /**
  * Erreurs du jeu (cinq par session au plus) : message court, fichier, ligne et version, rien sur le joueur (Tonnelle).
  * À brancher le plus tôt possible, avant les chargements. Renvoie la fonction de signalement (échec du démarrage…).
@@ -323,7 +331,7 @@ export function brancherErreurs(m: Pick<Mesure, 'evenement'>, version: string, m
   let n = 0;
   const erreur = (message: string, fichier = '', ligne = 0) => {
     if (n++ >= max) return;
-    const p: Props = { message: message.slice(0, 100), fichier: fichier.split('/').pop()?.split('?')[0]?.slice(0, 60) ?? '', version };
+    const p: Props = { message: nettoyerMessage(message).slice(0, 100), fichier: fichier.split('/').pop()?.split('?')[0]?.slice(0, 60) ?? '', version };
     if (ligne > 0) p.ligne = ligne;
     m.evenement('erreur', p);
   };

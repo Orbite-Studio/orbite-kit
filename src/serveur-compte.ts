@@ -80,7 +80,7 @@ export function creerLiaison(o: OptionsLiaison) {
   const ttl = o.ttlMs ?? 5 * 60_000;
   const obligatoire = o.lienObligatoire ?? (() => env('ORBITE_LIEN_OBLIGATOIRE') === '1');
   const cache = new Map<string, { at: number; droits: Droit[] }>();
-  const cleCache = (compte: string, joueur: string) => `${compte}:${joueur}`;
+  const cleCache = (compte: string, joueur: string) => `${compte}\n${joueur}`;
 
   async function appel(chemin: string, init: { method?: string; corps?: unknown } = {}): Promise<{ statut: number; corps: Record<string, unknown> }> {
     const f = o.fetch ?? fetch;
@@ -112,15 +112,18 @@ export function creerLiaison(o: OptionsLiaison) {
     const s = secret();
     return s ? hex(await hmac(s, `${o.jeu}:jeton-de-lien:v1`)) : '';
   }
+  /** Jeton de lien de la partie ; '' si la liaison n'a ni secret ni clé (désactivée). */
   async function jetonLien(compte: string, joueur: string): Promise<string> {
-    return base64url(await hmac(await cleLien(), `${compte}\n${joueur}`));
+    const k = await cleLien();
+    return k ? base64url(await hmac(k, `${compte}\n${joueur}`)) : '';
   }
 
   async function droits(compte: string, joueur: string, opt: { frais?: boolean } = {}): Promise<DroitsLus> {
+    if (!compteValide(compte) || !joueurValide(joueur)) return { actifs: [], droits: [], panne: true };
     const k = cleCache(compte, joueur);
     const connu = cache.get(k);
     const actifs = (d: Droit[]) => d.filter((x) => x.actif).map((x) => x.produit);
-    if (connu && !opt.frais && now() - connu.at < ttl) return { actifs: actifs(connu.droits), droits: connu.droits };
+    if (connu && !opt.frais && now() - connu.at < ttl) return { actifs: actifs(connu.droits), droits: connu.droits.map((x) => ({ ...x })) };
     const { statut, corps } = await appel(`/droits?compte=${encodeURIComponent(compte)}&joueur=${encodeURIComponent(joueur)}`);
     if (statut === 404) { cache.delete(k); return { delie: true, actifs: [], droits: [] }; }
     if (statut !== 200) {
@@ -143,7 +146,8 @@ export function creerLiaison(o: OptionsLiaison) {
     async verifierLien(compte: string, joueur: string, valeur: unknown): Promise<'ok' | 'absent' | 'invalide'> {
       const v = typeof valeur === 'string' ? valeur : '';
       if (!v) return obligatoire() ? 'invalide' : 'absent';
-      return egaux(v, await jetonLien(compte, joueur)) ? 'ok' : 'invalide';
+      const attendu = await jetonLien(compte, joueur);
+      return attendu && egaux(v, attendu) ? 'ok' : 'invalide';
     },
 
     /**
@@ -189,11 +193,12 @@ export function creerLiaison(o: OptionsLiaison) {
 
     /** Crédits non confirmés (packs de pièces achetés sur le site) ; { delie } ou { panne }. */
     async credits(compte: string, joueur: string): Promise<{ credits: Credit[] } | { delie: true } | { panne: true }> {
+      if (!compteValide(compte) || !joueurValide(joueur)) return { panne: true };
       const { statut, corps } = await appel(`/credits?compte=${encodeURIComponent(compte)}&joueur=${encodeURIComponent(joueur)}`);
       if (statut === 404) return { delie: true };
       if (statut !== 200) return { panne: true };
       const credits = (Array.isArray(corps.credits) ? corps.credits : [])
-        .filter((c: Credit) => c && typeof c.id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(c.id) && typeof c.produit === 'string' && Number.isFinite(c.quantite))
+        .filter((c: Credit) => c && typeof c.id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(c.id) && typeof c.produit === 'string' && Number.isInteger(c.quantite) && c.quantite > 0)
         .map((c: Credit) => ({ id: c.id, produit: c.produit, quantite: c.quantite, ...(c.cree_le ? { cree_le: c.cree_le } : {}) }));
       return { credits };
     },

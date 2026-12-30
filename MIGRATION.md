@@ -149,3 +149,27 @@ en option ; voici ce que chaque jeu peut retirer de son code.
     `Awaited<ReturnType<NonNullable<OptionsPub['fabrique']>>>`. Sous vitest, plus besoin de passer `dev` à
     `detecterPlateforme`.
 12. **Hasard** : `melanger` mélange toujours la liste elle-même (suites inchangées). `copieMelangee` laisse l'original.
+
+**Corrigé par l'audit (rien à faire dans les jeux, sinon une vérification) :**
+- **achats :** un 400 `{ ok: false }` du serveur du jeu (jeton mal formé, produit inconnu) compte comme un refus, plus
+  comme une panne. Un achat fait pendant la restauration du démarrage n'est plus retiré.
+- **sauvegarde :**
+  - une suppression faite ici est refusée si un autre appareil a joué l'emplacement depuis : la partie revient ici ;
+  - une version en ligne illisible ici (format plus récent) n'est plus écrasée lors d'un conflit ;
+  - un seul emplacement effacé ailleurs : la partie d'un appareil fraîchement relié est remise en ligne ;
+  - `oublier()` pendant une synchro l'arrête sans rien réécrire.
+- **pub :**
+  - une pub qui démarre après son délai maximum ne laisse plus le jeu en pause ;
+  - une valeur non numérique dans `ajustements` est ignorée ;
+  - une régie qui ne finit pas son initialisation laisse le jeu partir sans pub au bout de 15 s (`delaiInitMs` ;
+    pas de limite pour AdMob, dont le formulaire de consentement attend le joueur).
+- **qualite :** un appareil sous 10 images/s baisse enfin la qualité.
+- **natif :** `ecouterRetourApp` ne montre plus d'erreur pour une adresse de lancement rejouée (rechargement, applis
+  récentes). Un `surRetour` qui lève une erreur ne bloque plus l'arrêt de l'écoute.
+- **compte-v3 :** avec `retour` donné sans `?orbite=retour` (App Link `https://jeu/retour`), le retour est reconnu
+  (chemin, paramètres de `retour`, et `etat`). En v1, un `retour` sans paramètre ne prend plus chaque ouverture de la
+  page pour un retour.
+- **serveur/compte :** sans secret, `verifierLien` répond `invalide` au lieu de lever une erreur. Le cache des droits
+  ne confond plus deux parties. Les crédits à quantité non entière ou négative sont écartés.
+- **mesure :** le message envoyé par `brancherErreurs` est nettoyé : adresses sans paramètres, e-mails et longues
+  suites de chiffres masqués (`nettoyerMessage`).

@@ -32,6 +32,8 @@ interface Meta {
   emplacements: Record<string, Suivi>;
   /** Emplacements supprimés ici, à supprimer en ligne. */
   supprimes: string[];
+  /** Dernière révision vue ici de chaque emplacement supprimé : la suppression est refusée (409) s'il a changé depuis. */
+  revSupprimes?: Record<string, number>;
   derniere?: string;
 }
 /** Une sauvegarde telle que le site la renvoie. */
@@ -187,7 +189,7 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
   function lireMeta(): Meta {
     const m = ls.json<Partial<Meta> | null>(CLE, null);
     // illisible : on repart de zéro, la fusion évite toute perte
-    if (m && typeof m === 'object') return { emplacements: m.emplacements ?? {}, supprimes: m.supprimes ?? [], derniere: m.derniere };
+    if (m && typeof m === 'object') return { emplacements: m.emplacements ?? {}, supprimes: m.supprimes ?? [], ...(m.revSupprimes ? { revSupprimes: m.revSupprimes } : {}), derniere: m.derniere };
     return { emplacements: {}, supprimes: [] };
   }
   const ecrireMeta = (m: Meta) => void ls.ecrireJson(CLE, m);
@@ -215,6 +217,8 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
 
   let quandChange: (emplacements: string[]) => void = o.auChangement ?? (() => {});
   let enCours: Promise<void> | null = null;
+  /** Change à chaque oublier() : une synchro commencée avant s'arrête sans rien réécrire. */
+  let generation = 0;
   let relancer = false;
 
   function synchroniser(): Promise<void> {
@@ -235,6 +239,8 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
   }
 
   async function uneSynchro() {
+    const g = generation;
+    const coupee = () => g !== generation;
     changer({ etat: 'synchro' });
     const touches = new Set<string>();
     const ecrire = (e: string, d: T) => {
@@ -243,6 +249,7 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
     };
     try {
       const r = await transport.lister();
+      if (coupee()) return;
       if (r.corps.revoque) return changer({ etat: 'delie' });
       if (r.statut !== 200 || !Array.isArray(r.corps.sauvegardes)) return changer({ etat: 'hors-ligne', derniere: lireMeta().derniere });
       const distantes = r.corps.sauvegardes as Distante[];
@@ -253,12 +260,24 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
       for (const e of [...m.supprimes]) {
         const d = parEmplacement.get(e);
         if (d && !d.supprime) {
-          const s = await transport.supprimer(e, d.revision);
-          if (s.statut !== 200 && s.statut !== 409) continue; // réessayé à la prochaine synchro
+          // révision vue ici avant la suppression : si un autre appareil a écrit depuis, le site refuse (409)
+          const s = await transport.supprimer(e, m.revSupprimes?.[e] ?? 0);
+          if (coupee()) return;
+          if (s.corps.revoque) return changer({ etat: 'delie' });
+          if (s.statut === 409) {
+            // joué ailleurs depuis : la suppression est abandonnée, la version en ligne revient ici (étape 2)
+            m = lireMeta();
+            m.supprimes = m.supprimes.filter((x) => x !== e);
+            if (m.revSupprimes) delete m.revSupprimes[e];
+            ecrireMeta(m);
+            continue;
+          }
+          if (s.statut !== 200) continue; // réessayé à la prochaine synchro
         }
         parEmplacement.delete(e);
         m = lireMeta();
         m.supprimes = m.supprimes.filter((x) => x !== e);
+        if (m.revSupprimes) delete m.revSupprimes[e];
         delete m.emplacements[e];
         ecrireMeta(m);
       }
@@ -272,7 +291,17 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         const s = suivi(m, d.emplacement);
         const sale = !connu || s.local !== s.envoye;
         if (!emp.connu(d.emplacement) || (!connu && emp.adopterHorsSuivi)) {
-          if (d.supprime) continue;
+          if (d.supprime) {
+            // emplacement effacé ailleurs, mais une partie existe ici (un seul emplacement) : elle est remise en ligne
+            if (emp.connu(d.emplacement) && emp.aEnvoyer().includes(d.emplacement)) {
+              const n = suivi(m, d.emplacement);
+              n.revision = d.revision;
+              n.local = Math.max(n.local, n.envoye + 1);
+              ecrireMeta(m);
+              aEnvoyer.add(d.emplacement);
+            }
+            continue;
+          }
           const distante = contenu(d);
           if (!distante) continue;
           // Nouvel emplacement pour cet appareil : le jeu lui fait une place (et peut y fusionner une version d'ici).
@@ -334,6 +363,8 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         m = lireMeta();
         const local = suivi(m, e).local;
         const w = await transport.ecrire(e, suivi(m, e).revision, { format: o.format, [CHAMP]: donnees });
+        if (coupee()) return;
+        if (w.corps.revoque) return changer({ etat: 'delie' });
         if (w.statut === 200 && typeof w.corps.revision === 'number') {
           m = lireMeta();
           const t = suivi(m, e);
@@ -345,20 +376,23 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
         }
         const actuelle = w.corps.sauvegarde as Distante | null | undefined;
         if (w.statut !== 409 || actuelle === undefined) break; // hors ligne ou refusé : prochaine synchro
+        const distante = actuelle && !actuelle.supprime ? contenu(actuelle) : null;
+        // version en ligne illisible ici (format d'une version plus récente du jeu) : jamais écrasée
+        if (actuelle && !actuelle.supprime && !distante) break;
         m = lireMeta();
         const t = suivi(m, e);
         t.revision = actuelle?.revision ?? 0;
-        const distante = actuelle && !actuelle.supprime ? contenu(actuelle) : null;
         if (distante) ecrire(e, o.fusionner(donnees, distante, t.modifie > Date.parse(actuelle?.maj ?? '')));
         ecrireMeta(m);
       }
 
+      if (coupee()) return;
       m = lireMeta();
       m.derniere = new Date(now()).toISOString();
       ecrireMeta(m);
       changer({ etat: 'ok', derniere: m.derniere });
     } catch {
-      changer({ etat: 'hors-ligne', derniere: lireMeta().derniere });
+      if (!coupee()) changer({ etat: 'hors-ligne', derniere: lireMeta().derniere });
     } finally {
       if (touches.size) quandChange([...touches]);
     }
@@ -405,12 +439,14 @@ export function creerSauvegarde<T>(o: OptionsSauvegarde<T>): Sauvegarde {
     noterSuppression(e) {
       const m = lireMeta();
       if (!m.supprimes.includes(e)) m.supprimes.push(e);
+      if (m.emplacements[e]) (m.revSupprimes ??= {})[e] ??= m.emplacements[e].revision;
       delete m.emplacements[e];
       ecrireMeta(m);
       if (actif()) programmer(0);
     },
 
     oublier() {
+      generation++;
       ls.remove(CLE);
       changer({ etat: 'inactif' });
     },

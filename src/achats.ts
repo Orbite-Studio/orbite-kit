@@ -51,6 +51,9 @@ export function verificateurServeur(url: string, fetchFn: typeof fetch = (...a) 
       if (r.status === 503 && j.erreur === 'verification_indisponible') return 'non-configure';
       if (r.ok && j.ok === true) return 'ok';
       if (r.ok && j.ok === false) return 'refuse'; // inconnu de Google, annulé, en attente, déjà consommé
+      // 400 { ok: false, raison: 'invalide' } : jeton mal formé ou produit inconnu du serveur (faux service de
+      // facturation) : un refus, pas une panne
+      if (j.ok === false && r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) return 'refuse';
       return 'injoignable'; // 429, 5xx, réponse d'un intermédiaire : on réessaiera
     } catch { return 'injoignable'; }
   };
@@ -209,6 +212,9 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
    * serveur, puis possédé ou livré. « attente » : serveur injoignable, nouvel essai au prochain démarrage (un
    * consommable n'est ni livré ni consommé, Google le garde).
    */
+  /** Produits accordés pendant une restauration en cours : la liste de Google, lue avant, ne les a pas encore. */
+  const accordesPendant = new Set<ProduitId>();
+  let restaurations = 0;
   async function traiter(a: AchatNatif, direct = false): Promise<'achete' | 'refuse' | 'attente' | 'ignore'> {
     if (!estProduit(a.produit) || a.etat !== 'achete') return 'ignore';
     const id = a.produit;
@@ -232,6 +238,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
         if (info.type === 'definitif') {
           if (!verifies.has(id) && !provisoires.has(id)) { provisoires.add(id); sauverProvisoires(); }
           if (!possedes.has(id)) { possedes.add(id); sauverPossedes(); }
+          if (restaurations > 0) accordesPendant.add(id);
         } else await livrer(id, a.jeton);
         signaler();
         return 'achete';
@@ -242,6 +249,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     if (v === 'ok' && info.type === 'definitif' && !verifies.has(id)) { verifies.add(id); sauverVerifies(); }
     if (provisoires.delete(id)) sauverProvisoires();
     if (info.type === 'definitif' && !possedes.has(id)) { possedes.add(id); sauverPossedes(); }
+    if (restaurations > 0) accordesPendant.add(id);
     await livrer(id, a.jeton);
     signaler();
     return 'achete';
@@ -250,14 +258,22 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   async function restaurer() {
     if (!natif) return;
     let liste: AchatNatif[];
-    try { liste = (await natif.achats({ consommables: CONSOMMABLES })).achats; } catch { return; /* Google Play injoignable : on garde l'état connu */ }
+    restaurations++;
+    try {
+      try { liste = (await natif.achats({ consommables: CONSOMMABLES })).achats; } catch { return; /* Google Play injoignable : on garde l'état connu */ }
+      if (!Array.isArray(liste)) return;
+      await restaurerListe(liste);
+    } finally { if (--restaurations === 0) accordesPendant.clear(); }
+  }
+
+  async function restaurerListe(liste: AchatNatif[]) {
     const payes = new Set(liste.filter(a => a.etat === 'achete').map(a => a.produit));
     // remboursé ou annulé : le produit définitif disparaît de la liste de Google
     let change = false;
-    for (const id of [...possedes]) if (!payes.has(id)) { possedes.delete(id); change = true; }
+    for (const id of [...possedes]) if (!payes.has(id) && !accordesPendant.has(id)) { possedes.delete(id); change = true; }
     if (change) sauverPossedes();
-    for (const id of [...verifies]) if (!payes.has(id)) { verifies.delete(id); sauverVerifies(); }
-    for (const id of [...provisoires]) if (!payes.has(id)) { provisoires.delete(id); sauverProvisoires(); }
+    for (const id of [...verifies]) if (!payes.has(id) && !accordesPendant.has(id)) { verifies.delete(id); sauverVerifies(); }
+    for (const id of [...provisoires]) if (!payes.has(id) && !accordesPendant.has(id)) { provisoires.delete(id); sauverProvisoires(); }
     for (const a of liste) await traiter(a);
     signaler();
   }

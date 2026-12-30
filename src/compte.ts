@@ -195,6 +195,9 @@ export function creerCompte(o: OptionsCompte): Compte {
       const p = new URLSearchParams(l.search);
       const attenduRetour = new URLSearchParams(RETOUR.split('?')[1] ?? '');
       for (const [k, v] of attenduRetour) if (p.get(k) !== v) return null;
+      // RETOUR sans paramètre : seule une adresse qui porte etat est un retour (pas chaque ouverture de la page)
+      const cheminRetour = RETOUR.split('?')[0] ?? '/';
+      if (![...attenduRetour].length && (!p.has('etat') || l.pathname.replace(/\/+$/, '') !== cheminRetour.replace(/\/+$/, ''))) return null;
       l.nettoyer(l.pathname);
       const code = p.get('code') ?? '';
       const etat = p.get('etat') ?? '';

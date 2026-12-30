@@ -127,9 +127,11 @@ export function creerQualite(o: OptionsQualite): ReglageQualite {
           if (dtMs > 250 || choisie() !== 'auto') return;
           t += dtMs; images.push(dtMs);
           if (t < 2000) return;
-          const palier = palierSuivant(qualite(), images);
+          // moins de 20 images en 2 s (moins de 10 images/s) : trop lent, palierSuivant ne sait pas conclure
+          const q = qualite();
+          const lent = images.length < 20 ? q !== 'legere' : !!palierSuivant(q, images);
           t = 0; images = [];
-          lentes = palier ? lentes + 1 : 0;
+          lentes = lent ? lentes + 1 : 0;
           if (lentes >= 2) { lentes = 0; surLent(); }
         },
       };

@@ -216,18 +216,31 @@ export interface OptionsRetourApp {
 export async function ecouterRetourApp(o: OptionsRetourApp): Promise<() => void> {
   if (!(o.disponible ?? estNatif)()) return () => {};
   const vus = new Set<string>();
-  const traiter = async (url: string | undefined) => {
-    if (!url || vus.has(url)) return;
+  // adresses déjà traitées, gardées pour la session : getLaunchUrl rend encore l'App Link de lancement après un
+  // rechargement de la WebView ou une reprise depuis les applis récentes
+  const CLE_VUS = 'orbite.retoursVus';
+  const ss = (): Storage | undefined => { try { return (globalThis as { sessionStorage?: Storage }).sessionStorage; } catch { return undefined; } };
+  const dejaVu = (url: string) => { try { return (JSON.parse(ss()?.getItem(CLE_VUS) ?? '[]') as string[]).includes(url); } catch { return false; } };
+  const noterVu = (url: string) => {
+    try { const l = (JSON.parse(ss()?.getItem(CLE_VUS) ?? '[]') as string[]).concat(url).slice(-10); ss()?.setItem(CLE_VUS, JSON.stringify(l)); } catch { /* */ }
+  };
+  const traiter = async (url: string | undefined, lancement: boolean) => {
+    if (!url || vus.has(url) || dejaVu(url)) return;
     vus.add(url);
     const r = await o.compte.terminerRetour(url).catch(() => null);
-    if (r) o.surRetour(r);
+    if (r) noterVu(url);
+    // adresse de lancement rejouée alors qu'aucune liaison n'était en cours : rien à dire au joueur
+    if (!r || (lancement && !r.ok && r.raison === 'etat')) return;
+    try { o.surRetour(r); } catch { /* l'affichage du jeu a échoué : l'écoute continue */ }
   };
+  let h: { remove(): Promise<void> } | null = null;
+  const arreter = () => { void h?.remove().catch(() => undefined); };
   try {
     const app = await charge(o.charger);
-    const h = await app.addListener('appUrlOpen', (d) => { void traiter(d.url); });
-    await traiter((await app.getLaunchUrl?.().catch(() => undefined))?.url);
-    return () => { void h.remove().catch(() => undefined); };
-  } catch { return () => {}; }
+    h = await app.addListener('appUrlOpen', (d) => { void traiter(d.url, false); });
+    await traiter((await app.getLaunchUrl?.().catch(() => undefined))?.url, true);
+  } catch { /* plugin absent : rien */ }
+  return arreter;
 }
 
 // ———————————————————————————————————————————————————————————— Install Referrer
