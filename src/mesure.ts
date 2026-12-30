@@ -27,6 +27,8 @@ export interface EtatMesure {
   /** Parties commencées par jour relatif. */
   parties: Record<string, number>;
   signales: number[];
+  /** Étapes de progression commencées par type et par jour relatif : { niveau: { '3': 5 } }. */
+  etapes?: Record<string, Record<string, number>>;
   /** D'où vient le joueur (absent pour un joueur d'avant cette mesure). */
   acquisition?: Acquisition;
 }
@@ -50,6 +52,20 @@ export interface OptionsMesure {
   /** Envoi (par défaut : creerEnvoi(options).envoyer). */
   envoyer?: (e: Evenement) => void;
   contexte?: () => Contexte;
+  /** Champs du jeu ajoutés à chaque événement (version, mode…), sous ceux du kit et au-dessus des props de l'appel. */
+  champs?: () => Props;
+  /** Nom du champ de durée calculé par le kit (partie_fin et fins d'étapes) : 'duree_s' par défaut. */
+  dureeAuto?: string;
+  /** Champs de « session » pour les étapes de la veille, par type : { niveau: 'niveaux_hier' }. */
+  hier?: Record<string, string>;
+  /** État d'avant à reprendre une fois dans les étapes : champ de l'ancien état → type ({ niveaux: 'niveau' }). */
+  reprendre?: Record<string, string>;
+  /** Portail du build, s'il n'est pas donné par VITE_PLATEFORME (Teinte : __PORTAIL__ de vite.config.ts). */
+  portail?: string;
+  /** Appli Android, premier lancement : attendre l'Install Referrer (8 s au plus). Faux si le jeu ne le lit pas. */
+  attendreReferrer?: boolean;
+  /** Ancienne clé de refus (« oui » = mesure coupée), reprise une fois dans cleEnvoi puis effacée (Tonnelle : <jeu>.mesureCoupee). */
+  ancienneCleCoupee?: string;
 }
 
 export class Mesure {
@@ -59,6 +75,9 @@ export class Mesure {
   private readonly contexte: () => Contexte;
   private readonly ls: Stockage;
   private readonly cle: string;
+  private readonly o: OptionsMesure;
+  /** Débuts d'étapes en cours (type:id → instant), pour la durée. */
+  private readonly debuts = new Map<string, number>();
   /** Envoi au collecteur, et le réglage du joueur (Réglages → « Mesure d'audience anonyme »). */
   readonly envoi: Envoi;
   private debutPartie: number | null = null;
@@ -70,19 +89,25 @@ export class Mesure {
     this.ls = o.stockage ?? store;
     this.cle = o.cle ?? `${o.jeu}.mesure`;
     this.now = o.now ?? (() => Date.now());
+    this.o = o;
     this.envoi = creerEnvoi(o);
     this.envoyer = o.envoyer ?? this.envoi.envoyer;
-    this.contexte = o.contexte ?? (() => contexteNavigateur(o.env ?? META() ?? {}));
+    this.contexte = o.contexte ?? (() => contexteNavigateur(o.env ?? META() ?? {}, o.portail));
     const j = jourLocal(this.now());
-    const e = this.ls.json<EtatMesure | null>(this.cle, null);
+    const e = this.ls.json<(EtatMesure & Record<string, unknown>) | null>(this.cle, null);
+    const etapes: Record<string, Record<string, number>> = { ...(e?.etapes ?? {}) };
+    for (const [champ, type] of Object.entries(o.reprendre ?? {})) {
+      const ancien = e?.[champ];
+      if (!etapes[type] && ancien && typeof ancien === 'object') etapes[type] = ancien as Record<string, number>;
+    }
     this.etat = e && typeof e.premier === 'number' && Array.isArray(e.jours)
-      ? { premier: e.premier, jours: e.jours, parties: e.parties ?? {}, signales: e.signales ?? [], ...(e.acquisition ? { acquisition: e.acquisition } : {}) }
+      ? { premier: e.premier, jours: e.jours, parties: e.parties ?? {}, etapes, signales: e.signales ?? [], ...(e.acquisition ? { acquisition: e.acquisition } : {}) }
       // première ouverture : l'acquisition est calculée ici, une seule fois
       : { premier: j, jours: [], parties: {}, signales: [], acquisition: calculerAcquisition(this.lireContexte()) };
     // Premier lancement de l'appli Android : les événements attendent l'Install Referrer (attendreReferrer), pour
     // partir avec la vraie source (campagne Google Ads…). Filet : envoyés quoi qu'il arrive au bout de 8 s.
     const c = this.lireContexte();
-    if (!e && c.natif && !c.ios) {
+    if (!e && c.natif && !c.ios && o.attendreReferrer !== false) {
       this.attente = [];
       setTimeout(() => this.libererAttente(), 8000);
     }
@@ -146,7 +171,7 @@ export class Mesure {
   jour() { return jourLocal(this.now()) - this.etat.premier; }
 
   private emettre(nom: string, props: Props = {}) {
-    const e: Evenement = { nom, props: { jour: this.jour(), ...props }, t: this.now() };
+    const e: Evenement = { nom, props: { jour: this.jour(), ...this.champsJeu(), ...props }, t: this.now() };
     this.tampon.push(e);
     if (this.tampon.length > 50) this.tampon.shift();
     if (this.attente) { this.attente.push(e); return; }
@@ -154,6 +179,10 @@ export class Mesure {
   }
 
   private sauver() { this.ls.set(this.cle, JSON.stringify(this.etat)); }
+
+  private champsJeu(): Props {
+    try { return this.o.champs?.() ?? {}; } catch { return {}; }
+  }
 
   /** À l'ouverture du jeu. */
   session(props: Props = {}) {
@@ -168,6 +197,7 @@ export class Mesure {
     const acq = propsAcquisition(this.etat.acquisition);
     this.emettre('session', {
       nouveau, premiere_du_jour, jours_actifs: this.etat.jours.length, parties_hier: this.etat.parties[String(j - 1)] ?? 0,
+      ...Object.fromEntries(Object.entries(this.o.hier ?? {}).map(([type, champ]) => [champ, this.etat.etapes?.[type]?.[String(j - 1)] ?? 0])),
       ...acq, ...(c.langue ? { langue: c.langue } : {}), tactile: c.tactile, portail: portailDe(c), ...props,
     });
     // jour exact (relatif à la première ouverture), indépendant de `jours` : J30 reste juste même avec 60 jours gardés
@@ -199,11 +229,40 @@ export class Mesure {
     this.sauver();
   }
 
+  /** Durée calculée (secondes écoulées depuis partieDebut) sous dureeAuto ; le jeu peut la remplacer dans props. */
   partieFin(props: Props = {}) {
     const duree = this.debutPartie !== null ? Math.round((this.now() - this.debutPartie) / 1000) : 0;
-    this.emettre('partie_fin', { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1, duree_s: duree, ...props });
+    this.emettre('partie_fin', { partie_du_jour: this.etat.parties[String(this.jour())] ?? 1, [this.o.dureeAuto ?? 'duree_s']: duree, ...props });
     this.debutPartie = null;
   }
+
+  /**
+   * Étape de progression, quelle qu'elle soit : type 'niveau', 'chapitre', 'monde', 'defi'… Envoie « <type>_<etat> »
+   * (niveau_debut, niveau_fin, niveau_echec, niveau_abandon) avec { <type>: id, <type>_du_jour } ; à la fin, l'échec
+   * ou l'abandon, la durée depuis le début de cette même étape (dureeAuto). `donnees` : champs du jeu, qui priment.
+   */
+  etape(type: string, id: string | number, etat: 'debut' | 'fin' | 'echec' | 'abandon', donnees: Props = {}) {
+    const j = String(this.jour());
+    const cle = `${type}:${id}`;
+    const parJour = ((this.etat.etapes ??= {})[type] ??= {});
+    if (etat === 'debut') {
+      parJour[j] = (parJour[j] ?? 0) + 1;
+      // 60 jours gardés au plus, comme `jours`
+      const vieux = Object.keys(parJour).map(Number).sort((a, b) => a - b);
+      for (const k of vieux.slice(0, Math.max(0, vieux.length - 60))) delete parJour[String(k)];
+      this.debuts.set(cle, this.now());
+      this.emettre(`${type}_debut`, { [type]: id, [`${type}_du_jour`]: parJour[j], ...donnees });
+      this.sauver();
+      return;
+    }
+    const debut = this.debuts.get(cle);
+    this.debuts.delete(cle);
+    const duree = debut !== undefined ? { [this.o.dureeAuto ?? 'duree_s']: Math.round((this.now() - debut) / 1000) } : {};
+    this.emettre(`${type}_${etat}`, { [type]: id, [`${type}_du_jour`]: parJour[j] ?? 1, ...duree, ...donnees });
+  }
+
+  /** Étapes d'un type commencées un jour relatif (aujourd'hui par défaut). */
+  etapesDuJour(type: string, j = this.jour()) { return this.etat.etapes?.[type]?.[String(j)] ?? 0; }
 
   evenement(nom: string, props: Props = {}) { this.emettre(nom, props); }
 
@@ -213,6 +272,29 @@ export class Mesure {
 
 /** Collecteur du studio (dépôt Orbite-Studio/mesure) : aucune IP lue ni gardée, événements effacés après 13 mois. */
 export const COLLECTE = 'https://mesure.orbitestudio.com/v1/evenements';
+
+/**
+ * Erreurs du jeu (cinq par session au plus) : message court, fichier, ligne et version, rien sur le joueur (Tonnelle).
+ * À brancher le plus tôt possible, avant les chargements. Renvoie la fonction de signalement (échec du démarrage…).
+ */
+export function brancherErreurs(m: Pick<Mesure, 'evenement'>, version: string, max = 5): (message: string, fichier?: string, ligne?: number) => void {
+  let n = 0;
+  const erreur = (message: string, fichier = '', ligne = 0) => {
+    if (n++ >= max) return;
+    const p: Props = { message: message.slice(0, 100), fichier: fichier.split('/').pop()?.split('?')[0]?.slice(0, 60) ?? '', version };
+    if (ligne > 0) p.ligne = ligne;
+    m.evenement('erreur', p);
+  };
+  if (typeof addEventListener === 'undefined') return erreur;
+  addEventListener('error', (e) => erreur(String((e as ErrorEvent).message || 'erreur'), (e as ErrorEvent).filename, (e as ErrorEvent).lineno));
+  addEventListener('unhandledrejection', (e) => {
+    const raison = (e as PromiseRejectionEvent).reason as Error | undefined;
+    // promesse rejetée : fichier et ligne d'après la première ligne de la pile, quand il y en a une
+    const pile = /([^/\s()]+\.[cm]?js)(?:\?[^:\s()]*)?:(\d+):\d+/.exec(String(raison?.stack ?? ''));
+    erreur(String(raison?.message ?? (e as PromiseRejectionEvent).reason ?? 'promesse rejetée'), pile?.[1] ?? '', pile ? Number(pile[2]) : 0);
+  });
+  return erreur;
+}
 
 /** Le collecteur écarte tout événement dont le nom ou une clé sort de [a-z0-9_] (40 car.) ou dont une valeur n'est pas
  *  simple : clés mises en snake_case, textes coupés à 100 caractères, valeurs composées ou non finies écartées. */
@@ -265,9 +347,16 @@ export interface Envoi {
  * Envoi au collecteur : CustomEvent « orbite-mesure » sur window, puis sendBeacon vers COLLECTE dans les builds (site et
  * app Android), ou vers VITE_MESURE_URL si elle est donnée ; jamais si le joueur a coupé la mesure.
  */
-export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi'>): Envoi {
+export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee'>): Envoi {
   const ls = o.stockage ?? store;
   const CLE_ENVOI = o.cleEnvoi ?? `${o.jeu}.mesureEnvoi`;
+  if (o.ancienneCleCoupee) {
+    const ancien = ls.get(o.ancienneCleCoupee);
+    if (ancien !== null) {
+      if (ls.get(CLE_ENVOI) === null) ls.set(CLE_ENVOI, ancien === 'oui' ? 'non' : 'oui');
+      ls.remove(o.ancienneCleCoupee);
+    }
+  }
   let actif = ls.get(CLE_ENVOI) !== 'non';
   /** Évaluée une seule fois, au premier envoi (dès l'ouverture du jeu). */
   let sessionTest: boolean | undefined;
@@ -302,11 +391,16 @@ function plateformeEnvoi(): 'web' | 'android' | 'ios' {
 /** Portails de jeux reconnus par la détection de la couche pub (VITE_PLATEFORME). */
 const PORTAILS = ['crazygames', 'gamedistribution', 'poki', 'playgama'];
 
-function contexteNavigateur(env: Env): Contexte {
+/** Portail d'après le build ; h5 (AdSense H5 sur notre site), admob et aucune ne sont pas des portails. */
+export function portailDeBuild(p: string | undefined): string {
+  return p && !['h5', 'admob', 'aucune'].includes(p) ? p.toLowerCase().slice(0, 40) : '';
+}
+
+function contexteNavigateur(env: Env, portailBuild?: string): Contexte {
   const cap = capacitor();
   const natif = cap?.isNativePlatform?.() === true;
-  let portail = '';
-  try {
+  let portail = portailDeBuild(portailBuild);
+  if (!portail) try {
     const p: string = detecterPlateforme(String(location.href), env.VITE_PLATEFORME as string | undefined, !!env.DEV);
     if (PORTAILS.includes(p)) portail = p;
   } catch { /* hors navigateur */ }

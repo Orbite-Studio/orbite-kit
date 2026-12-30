@@ -167,6 +167,9 @@ boutique.avantage('sansPub');
 ```
 
 Mêmes clés de stockage qu'avant (`<prefixe>.achats`, `.livres`, `.verifies`) : les achats déjà faits restent.
+`boutique.tarif(id)` : montant et devise de Google Play pour l'événement `achat` (le plugin les donne dans
+`details` : `montant`, `devise`). `estModeTest(env, search, { parDefautEnDev: true })` : boutique simulée par
+défaut en développement (`?boutique=non` la coupe).
 
 ### mesure
 
@@ -178,12 +181,28 @@ mesure.partieDebut({ niveau: 12 });
 mesure.envoi.regler(false);                                                // Réglages → « Mesure d'audience anonyme »
 ```
 
-Un jeu qui avait d'autres clés les donne : `cle`, `cleEnvoi`.
+Un jeu qui avait d'autres clés les donne : `cle`, `cleEnvoi`. Autres options :
+
+- **étapes de progression, quel que soit leur nom** : `mesure.etape(type, id, etat, donnees?)`, `etat` valant
+  `debut`, `fin`, `echec` ou `abandon`. Envoie `<type>_<etat>` (`niveau_debut`, `chapitre_fin`, `defi_echec`…) avec
+  `{ <type>: id, <type>_du_jour }`, et la durée depuis le début de la même étape. `etapesDuJour(type)` ;
+  `hier: { niveau: 'niveaux_hier' }` ajoute à `session` le compte de la veille ; `reprendre: { niveaux: 'niveau' }`
+  reprend l'état d'avant d'un jeu (Teinte) ;
+- **champs du jeu** : `champs: () => ({ version })` les ajoute à chaque événement ; les props d'un appel priment
+  toujours sur ceux du kit ;
+- `dureeAuto: 'duree_mur_s'` : nom du champ de durée calculé par le kit (`duree_s` par défaut), pour un jeu qui
+  envoie lui-même son `duree_s` (Tonnelle) ;
+- `ancienneCleCoupee: 'tonnelle.mesureCoupee'` : reprend une fois l'ancien refus (« oui » = coupée), puis l'efface ;
+- `attendreReferrer: false` : au premier lancement Android, ne pas retenir les événements pour l'Install Referrer ;
+- `portail` : portail du build s'il ne vient pas de `VITE_PLATEFORME` (`__PORTAIL__`) ;
+- `brancherErreurs(mesure, version)` : événements `erreur` (cinq par session), à brancher avant les chargements.
 
 ### pub
 
 La brique `orbite-pub` (0.1.2) vit désormais ici : ne plus la recopier dans `src/pub/`. Seule différence : passer
 `env: import.meta.env` (Vite ne remplace pas toujours `import.meta.env` dans un paquet installé).
+`pub.bilan()` donne la régie et l'issue de la dernière pub (`montree`, `sans_pub`, `refusee`, `echec`), à joindre
+aux événements `pub_pause` et `pub_recompense`.
 
 ```ts
 import { initPub } from 'orbite-kit/pub';

@@ -100,4 +100,10 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   changent, à vérifier avec leur client avant de migrer. Un jeton inconnu de Google répond 200 `{ ok: false }` (au lieu
   de 404), et une confirmation refusée par Google laisse l'achat valable (au lieu de 502) : Google la retente, et
   l'application aussi.
-
+- **0.5.0 (compatible 0.4.0) : plus aucune copie locale à garder.** Ajouts demandés par les migrations de Teinte et
+  Tonnelle : `pub.bilan()`, `boutique.tarif()` et `estModeTest(…, { parDefautEnDev })`, mesure générique
+  (`etape(type, id, etat)` pour niveaux, chapitres, défis… ; `champs`, `dureeAuto`, `hier`, `reprendre`), `ancienneCleCoupee`, `attendreReferrer: false`, `portail`, `brancherErreurs`. Ce fichier est
+  maintenant dans le paquet : `node_modules/orbite-kit/MIGRATION.md`.
+  Teinte : `new Mesure({ jeu: 'teinte', reprendre: { niveaux: 'niveau' }, hier: { niveau: 'niveaux_hier' }, … })`, puis
+  `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
+  Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.

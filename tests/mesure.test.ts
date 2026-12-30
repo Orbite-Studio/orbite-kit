@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { calculerAcquisition, CLE_TEST, estSessionTest, marquerTest, jourLocal, Mesure, pourCollecte, RETOURS, type Contexte, type Evenement } from '../src/mesure';
+import { type Props, calculerAcquisition, CLE_TEST, estSessionTest, marquerTest, jourLocal, Mesure, pourCollecte, RETOURS, type Contexte, type Evenement } from '../src/mesure';
 
 // Tests de Palissandre, repris tels quels (constructeur à options dans le kit).
 const nouvelle = (now: () => number, envoyer: (e: Evenement) => void, contexte?: () => Contexte) =>
@@ -313,5 +313,79 @@ describe('envoi au collecteur (kit)', () => {
     expect(envois.length).toBe(1);
     expect(m.get('tuileau.mesureEnvoi')).toBe('non');
     expect(creerEnvoi({ jeu: 'tuileau', env: { PROD: true } }).actif()).toBe(false);
+  });
+});
+
+describe('ajouts 0.5.0 (Teinte, Tonnelle)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const local = () => {
+    const f = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => f.get(k) ?? null, setItem: (k: string, v: string) => void f.set(k, v), removeItem: (k: string) => void f.delete(k) });
+    return f;
+  };
+  const CTXK: Contexte = { url: 'https://jeu.orbitestudio.com/', referrer: '', portail: '', natif: false, ios: false, langue: 'fr', tactile: true };
+
+  it('étapes génériques : niveau (Teinte, état et tableaux de bord repris), chapitre, échec, abandon', () => {
+    const f = local();
+    let t = Date.UTC(2026, 11, 1, 12);
+    const j = jourLocal(t);
+    // état de Teinte avant le kit : 4 niveaux commencés hier
+    f.set('teinte.mesure', JSON.stringify({ premier: j - 5, jours: [4], niveaux: { '4': 4 }, signales: [] }));
+    const recus: Evenement[] = [];
+    const m = new Mesure({ jeu: 'teinte', now: () => t, envoyer: (e) => recus.push(e), contexte: () => CTXK,
+      reprendre: { niveaux: 'niveau' }, hier: { niveau: 'niveaux_hier' } });
+    m.session();
+    expect(recus.at(-1)!.props).toMatchObject({ niveaux_hier: 4 });
+    m.etape('niveau', 12, 'debut');
+    t += 90_000;
+    m.etape('niveau', 12, 'fin', { etoiles: 3 });
+    expect(recus.slice(-2).map((e) => e.nom)).toEqual(['niveau_debut', 'niveau_fin']);
+    expect(recus.at(-1)!.props).toMatchObject({ niveau: 12, niveau_du_jour: 1, duree_s: 90, etoiles: 3 });
+    m.etape('chapitre', 'foret', 'debut');
+    m.etape('chapitre', 'foret', 'abandon');
+    m.etape('niveau', 13, 'debut');
+    t += 5_000;
+    m.etape('niveau', 13, 'echec', { duree_s: 4 });          // le jeu donne sa durée : elle prime
+    expect(recus.slice(-3).map((e) => [e.nom, e.props.duree_s])).toEqual([['chapitre_abandon', 0], ['niveau_debut', undefined], ['niveau_echec', 4]]);
+    expect([m.etapesDuJour('niveau'), m.etapesDuJour('chapitre'), m.etapesDuJour('monde')]).toEqual([2, 1, 0]);
+    expect(JSON.parse(f.get('teinte.mesure')!).etapes.niveau).toMatchObject({ '4': 4, '5': 2 });
+  });
+
+  it('champs du jeu sur chaque événement, et nom du champ de durée (Tonnelle : duree_mur_s)', () => {
+    local();
+    let t = 0;
+    const recus: Evenement[] = [];
+    const m = new Mesure({ jeu: 'tonnelle', now: () => t, envoyer: (e) => recus.push(e), contexte: () => CTXK,
+      dureeAuto: 'duree_mur_s', champs: () => ({ version: '2.1.0' }) });
+    m.partieDebut(); t += 120_000; m.partieFin({ duree_s: 100 });
+    expect(recus.at(-1)!.props).toMatchObject({ duree_s: 100, duree_mur_s: 120, version: '2.1.0' });
+    m.evenement('tuto', { etape: 2, version: 'autre' });
+    expect(recus.at(-1)!.props).toMatchObject({ etape: 2, version: 'autre' });   // les props de l'appel priment
+  });
+
+  it('ancienne clé de refus reprise une fois (tonnelle.mesureCoupee → tonnelle.mesureEnvoi)', () => {
+    const f = local();
+    f.set('tonnelle.mesureCoupee', 'oui');
+    const m = new Mesure({ jeu: 'tonnelle', ancienneCleCoupee: 'tonnelle.mesureCoupee', envoyer: () => {}, contexte: () => CTXK });
+    expect(m.envoi.actif()).toBe(false);
+    expect(f.get('tonnelle.mesureEnvoi')).toBe('non');
+    expect(f.has('tonnelle.mesureCoupee')).toBe(false);
+  });
+
+  it('attendreReferrer: false : rien n’attend au premier lancement Android', () => {
+    local();
+    const recus: Evenement[] = [];
+    new Mesure({ jeu: 'tonnelle', attendreReferrer: false, envoyer: (e) => recus.push(e), contexte: () => ({ ...CTXK, natif: true }) }).session();
+    expect(recus.map((e) => e.nom)).toEqual(['session']);
+  });
+
+  it('portail du build et erreurs signalées (cinq au plus)', async () => {
+    const { brancherErreurs, portailDeBuild } = await import('../src/mesure');
+    expect([portailDeBuild('CrazyGames'), portailDeBuild('h5'), portailDeBuild(undefined)]).toEqual(['crazygames', '', '']);
+    const vus: Props[] = [];
+    const signaler = brancherErreurs({ evenement: (_n, p) => { vus.push(p!); } }, '1.2.0');
+    for (let i = 0; i < 7; i++) signaler(`boum ${i}`, 'https://jeu/assets/index-abc.js?v=2', 10);
+    expect(vus.length).toBe(5);
+    expect(vus[0]).toEqual({ message: 'boum 0', fichier: 'index-abc.js', version: '1.2.0', ligne: 10 });
   });
 });

@@ -118,3 +118,25 @@ describe('achats Google Play vérifiés par le serveur', () => {
     expect(await verificateurServeur('u', (async () => { throw new TypeError('réseau'); }) as unknown as typeof fetch)('tuileau_complet', 'j')).toBe('injoignable');
   });
 });
+
+describe('tarif et mode test (Teinte)', () => {
+  it('montant et devise de Google Play pour la mesure ; {} si inconnus', async () => {
+    const p: PluginAchats = {
+      details: async () => ({ produits: [{ produit: 'tuileau_complet', prix: '3,99 €', montant: 3.989999, devise: 'eur' }, { produit: 'tuileau_pieces_s', prix: '0,99 €' }] }),
+      achats: async () => ({ achats: [] }), acheter: async () => ({ etat: 'annule' }), consommer: async () => {},
+      addListener: async () => ({ remove: async () => undefined }),
+    };
+    const b = creerBoutique({ test: false, natif: p, stockage: memoire() });
+    await b.initAchats();
+    expect(b.tarif('tuileau_complet')).toEqual({ prix: 3.99, devise: 'EUR' });
+    expect(b.tarif('tuileau_pieces_s')).toEqual({});
+  });
+  it('estModeTest : par défaut en développement si demandé, ?boutique=non le coupe', async () => {
+    const { estModeTest } = await import('../src/achats');
+    expect(estModeTest({ DEV: true }, '')).toBe(false);
+    expect(estModeTest({ DEV: true }, '?boutique=test')).toBe(true);
+    expect(estModeTest({ DEV: true }, '', { parDefautEnDev: true })).toBe(true);
+    expect(estModeTest({ DEV: true }, '?boutique=non', { parDefautEnDev: true })).toBe(false);
+    expect(estModeTest({}, '', { parDefautEnDev: true })).toBe(false);
+  });
+});

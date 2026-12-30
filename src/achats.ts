@@ -18,13 +18,17 @@ export interface InfoProduit {
   avantages?: readonly string[];
 }
 
+/** Prix d'un produit pour la mesure : montant en unités de la devise (3.99) et code ISO de la devise (EUR) ; {} si inconnu. */
+export type Tarif = { prix: number; devise: string } | Record<string, never>;
+
 export type ResultatAchat = 'achete' | 'en-attente' | 'annule' | 'deja' | 'erreur';
 
 /** Achat tel que le décrit le plugin natif. */
 export interface AchatNatif { produit: string; jeton: string; etat: 'achete' | 'en-attente' }
 /** API du plugin natif AchatsPlay. */
 export interface PluginAchats {
-  details(o: { produits: string[]; consommables?: string[] }): Promise<{ produits: { produit: string; prix?: string }[] }>;
+  /** prix : texte localisé ; montant (priceAmountMicros / 1e6) et devise (code ISO), facultatifs, pour la mesure. */
+  details(o: { produits: string[]; consommables?: string[] }): Promise<{ produits: { produit: string; prix?: string; montant?: number; devise?: string }[] }>;
   achats(o: { consommables?: string[] }): Promise<{ achats: AchatNatif[] }>;
   acheter(o: { produit: string; consommable: boolean }): Promise<{ etat: ResultatAchat; produit?: string; jeton?: string }>;
   consommer(o: { jeton: string }): Promise<void>;
@@ -55,11 +59,17 @@ export function verificateurServeur(url: string, fetchFn: typeof fetch = (...a) 
 /** Stockage minimal (localStorage, ou un faux en test). */
 export interface StockageAchats { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 
-/** Mode test : ?boutique=test en développement, VITE_BOUTIQUE_TEST=1 au build, ou build « demo ». */
-export function estModeTest(env: Record<string, unknown>, recherche: string): boolean {
+/**
+ * Mode test : VITE_BOUTIQUE_TEST=1 au build, build « demo », ou en développement ?boutique=test. Avec
+ * { parDefautEnDev: true } (Teinte), la boutique est simulée par défaut en développement, et ?boutique=non la coupe.
+ */
+export function estModeTest(env: Record<string, unknown>, recherche: string, o: { parDefautEnDev?: boolean } = {}): boolean {
   if (env.VITE_BOUTIQUE_TEST === '1' || env.VITE_BOUTIQUE_TEST === 'true' || env.MODE === 'demo') return true;
   if (!env.DEV) return false;
-  try { return new URLSearchParams(recherche).get('boutique') === 'test'; } catch { return false; }
+  try {
+    const b = new URLSearchParams(recherche).get('boutique');
+    return o.parDefautEnDev ? b !== 'non' : b === 'test';
+  } catch { return !!o.parDefautEnDev; }
 }
 
 export interface OptionsBoutique<P extends string> {
@@ -88,6 +98,8 @@ export interface Boutique<P extends string> {
   possede(id: P): boolean;
   /** Prix localisé fourni par Google Play, ou null. */
   prix(id: P): string | null;
+  /** Montant et devise donnés par Google Play, pour la mesure (événement « achat ») ; {} si inconnus. */
+  tarif(id: P): Tarif;
   acheter(id: P): Promise<ResultatAchat>;
   /** Changement d'état (possede, prix). Renvoie la fonction de désabonnement. */
   surAchats(f: () => void): () => void;
@@ -130,6 +142,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   /** Jetons d'achat dont les pièces ont déjà été livrées au jeu (évite tout double crédit). */
   const livres = lire(K_LIVRES);
   const prixConnus = new Map<ProduitId, string>();
+  const tarifs = new Map<ProduitId, { prix: number; devise: string }>();
   const ecouteurs = new Set<() => void>();
   const ecouteursPieces = new Set<(n: number, id: ProduitId) => void>();
   /** Pièces achetées avant qu'un écouteur surPieces soit branché : livrées à son arrivée. */
@@ -218,7 +231,12 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     if (!natif) return;
     try {
       const { produits } = await natif.details({ produits: IDS, consommables: CONSOMMABLES });
-      for (const p of produits) if (estProduit(p.produit) && p.prix) prixConnus.set(p.produit, p.prix);
+      for (const p of produits) {
+        if (!estProduit(p.produit)) continue;
+        if (p.prix) prixConnus.set(p.produit, p.prix);
+        if (typeof p.montant === 'number' && Number.isFinite(p.montant) && p.montant > 0 && typeof p.devise === 'string' && p.devise)
+          tarifs.set(p.produit, { prix: Math.round(p.montant * 100) / 100, devise: p.devise.toUpperCase().slice(0, 3) });
+      }
     } catch { /* produits pas encore actifs dans la Play Console, ou hors ligne */ }
     try { await natif.addListener('achatMisAJour', a => { void traiter(a); }); } catch { /* */ }
     await restaurer();
@@ -234,6 +252,7 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     },
     possede: id => PRODUITS[id]?.type === 'definitif' && possedes.has(id),
     prix: id => prixConnus.get(id) ?? null,
+    tarif: id => tarifs.get(id) ?? {},
     async acheter(id) {
       const info = PRODUITS[id];
       if (!info || !dispo) return 'erreur';

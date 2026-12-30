@@ -7,6 +7,12 @@ import { aucune } from './adaptateurs/aucune.js';
 
 export type { Profil, Moment, Plateforme };
 
+/** Issue de la dernière pub demandée, pour la mesure (pub_pause, pub_recompense) :
+ *  montree (vue en entier), sans_pub (aucune annonce, pas prête, règles ou régie absente), refusee (le joueur a fermé
+ *  la pub récompensée avant la fin), echec (erreur de la régie, ou pub bloquée jusqu'au délai max). */
+export type ResultatPub = 'montree' | 'sans_pub' | 'refusee' | 'echec';
+export interface BilanPub { regie: Plateforme; resultat: ResultatPub }
+
 export interface OptionsPub {
   /** Identifiant court du jeu (journalisation, clés de stockage). */
   jeu: string;
@@ -62,6 +68,8 @@ export interface Pub {
   confidentialiteDispo(): boolean;
   /** Ouvre le formulaire de consentement de Google (au clic sur ce bouton). */
   confidentialite(): Promise<void>;
+  /** Régie et issue de la dernière pub demandée (pause ou récompensée), à joindre aux événements de mesure. */
+  bilan(): BilanPub;
 }
 
 /** Plateforme : variable de build VITE_PLATEFORME, sinon « admob » dans une app Capacitor native, sinon « aucune ».
@@ -120,6 +128,7 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
   const delaiMaxRecompense = ad.dureeMaxMs ?? o.delaiMaxRecompenseMs ?? o.delaiMaxPubMs ?? 90_000;
 
   let tempsJeu = 0, debutPartie: number | null = null;
+  let bilan: BilanPub = { regie: ad.nom, resultat: 'sans_pub' };
   let pubEnCours = false, dernierePause: number | null = null, derniereRecompense: number | null = null, niveaux = 0;
 
   const etat = (): EtatSession => ({
@@ -135,13 +144,18 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
 
   /** Encadre l'affichage : le jeu se met en pause et coupe le son quand la pub DÉMARRE vraiment
    *  (exigence CrazyGames), avec un délai max et une reprise garantie si la pause a eu lieu. */
-  async function afficher<T>(f: (debut: () => void) => Promise<T>, siEchec: T, delaiMax: number): Promise<T> {
+  async function afficher<T>(f: (debut: () => void) => Promise<T>, siEchec: T, delaiMax: number,
+    issue: (r: T, demarree: boolean) => ResultatPub): Promise<T> {
     pubEnCours = true;
     let enPause = false;
     const debut = () => { if (!enPause) { enPause = true; o.surPause(); } };
+    let expire = false;
     try {
-      return await Promise.race([f(debut), new Promise<T>(ok => setTimeout(() => ok(siEchec), delaiMax))]);
+      const r = await Promise.race([f(debut), new Promise<T>(ok => setTimeout(() => { expire = true; ok(siEchec); }, delaiMax))]);
+      bilan = { regie: ad.nom, resultat: expire ? 'echec' : issue(r, enPause) };
+      return r;
     } catch {
+      bilan = { regie: ad.nom, resultat: 'echec' };
       return siEchec;
     } finally {
       pubEnCours = false;
@@ -166,18 +180,25 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
     niveauTermine() { niveaux++; },
     async pause(moment) {
       const d = peutPause(o.profil, moment, etat(), reglage, ad.frequenceGeree);
-      if (!d.ok) { log(`[pub] pause refusée (${moment}) : ${d.raison}`); return false; }
+      if (!d.ok) { log(`[pub] pause refusée (${moment}) : ${d.raison}`); bilan = { regie: ad.nom, resultat: 'sans_pub' }; return false; }
       dernierePause = horloge();
       niveaux = 0;
-      await afficher(debut => ad.pause(debut), undefined, delaiMaxPause);
+      // une pub de pause qui n'a jamais démarré : pas d'annonce (ou pas prête)
+      await afficher(debut => ad.pause(debut), undefined, delaiMaxPause, (_r, demarree) => (demarree ? 'montree' : 'sans_pub'));
       dernierePause = horloge(); // l'écart compte à partir de la fin de la pub
       return true;
     },
     recompenseDispo: () => ad.nom !== 'aucune' && peutRecompense(o.profil, etat(), reglage).ok,
     async recompense() {
       const d = peutRecompense(o.profil, etat(), reglage);
-      if (!d.ok || ad.nom === 'aucune') { log(`[pub] récompensée refusée : ${!d.ok ? d.raison : 'aucune régie'}`); return false; }
-      const vue = await afficher(debut => ad.recompense(debut), false, delaiMaxRecompense);
+      if (!d.ok || ad.nom === 'aucune') {
+        log(`[pub] récompensée refusée : ${!d.ok ? d.raison : 'aucune régie'}`);
+        bilan = { regie: ad.nom, resultat: 'sans_pub' };
+        return false;
+      }
+      // vue jusqu'au bout : montrée ; démarrée sans récompense : fermée avant la fin ; jamais démarrée : pas d'annonce
+      const vue = await afficher(debut => ad.recompense(debut), false, delaiMaxRecompense,
+        (r, demarree) => (r ? 'montree' : demarree ? 'refusee' : 'sans_pub'));
       if (vue) derniereRecompense = horloge();
       return vue;
     },
@@ -185,5 +206,6 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
     sonAutorise: () => !(ad.sonCoupe?.() ?? false),
     confidentialiteDispo: () => ad.confidentialiteDispo?.() ?? false,
     async confidentialite() { try { await ad.confidentialite?.(); } catch { /* formulaire indisponible */ } },
+    bilan: () => bilan,
   };
 }
