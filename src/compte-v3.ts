@@ -31,7 +31,7 @@
 //        (ticket inconnu, expiré, déjà servi, autre jeu), 404 lien_revoque (joueur absent de la liste du ticket).
 // Les routes sont dans ROUTES_V3 (`connexion`, `reprendre`), remplaçables par `routes`.
 import { store as storeParDefaut, type Stockage } from './stockage.js';
-import { estNatif } from './plateforme.js';
+import { estNatif, estTwa } from './plateforme.js';
 import type { Lieu, Reponse } from './compte.js';
 export type { Lieu, Reponse };
 import type { Transport } from './sauvegarde.js';
@@ -66,6 +66,14 @@ export interface PartieV3 { joueur: string; nom?: string; maj?: string }
 
 /** Choix de la partie à reprendre ; null : le joueur renonce. */
 export type ChoisirPartie = (parties: PartieV3[]) => string | null | undefined | Promise<string | null | undefined>;
+
+/**
+ * `complet` (par défaut) : compte, boutique et sauvegardes. `sauvegarde` : le compte ne sert qu'à la sauvegarde en
+ * ligne (appli gratuite, ou dont les achats passent par Google Play) : droits() et credits() n'appellent pas le site
+ * (aucun produit, aucun crédit), relier() ajoute `appli=1` (page sans boutique) et le jeu n'affiche aucun lien vers la
+ * boutique ni vers « Mon compte » (lire `compte.usage`).
+ */
+export type UsageCompte = 'complet' | 'sauvegarde';
 
 /** `lien` (par défaut) : relie cet appareil (une place) ; `connexion` : reprend une partie déjà reliée au compte. */
 export type ModeLiaison = 'lien' | 'connexion';
@@ -110,6 +118,14 @@ export interface OptionsCompteOrbite {
   retourAppli?: string;
   /** Dans l'app Capacitor ? (estNatif par défaut) : choisit `retourAppli` et `ouvrirAppli`. */
   natif?: () => boolean;
+  /** `complet` par défaut ; `sauvegarde` : compte pour la sauvegarde en ligne seulement (voir UsageCompte). */
+  usage?: UsageCompte;
+  /**
+   * Ajoute `appli=1` à l'adresse de /compte/lier/ (les deux modes) : la page n'affiche ni boutique, ni « Mon compte »,
+   * ni les autres jeux, ni les CGV, et parle de sauvegarde (règle Google Play). Par défaut : vrai dans une appli
+   * (`natif()` ou TWA reconnue, estTwa) et en usage `sauvegarde` ; true ou false force.
+   */
+  appli?: boolean | (() => boolean);
   /**
    * Dans l'app (natif) : ouvre orbitestudio.com autrement qu'en quittant la WebView, par exemple dans un onglet de
    * navigateur (ouvrirNavigateur d'orbite-kit/natif, plugin @capacitor/browser). Sans elle : lieu().assign.
@@ -156,6 +172,8 @@ export interface CreditV3 { id: string; produit: string; quantite: number }
 export type DroitsV3 = { etat: 'ok'; produits: string[] } | { etat: 'aucun' | 'revoque' | 'injoignable' };
 
 export interface CompteOrbite {
+  /** `sauvegarde` : n'afficher aucun lien vers la boutique ni vers « Mon compte » (voir UsageCompte). */
+  readonly usage: UsageCompte;
   appareil(): string;
   lien(): LienV3 | null;
   /**
@@ -168,10 +186,11 @@ export interface CompteOrbite {
    * Capacitor : l'adresse reçue par l'App Link (événement appUrlOpen, voir orbite-kit/natif).
    */
   terminerRetour(url?: string): Promise<RetourV3 | null>;
+  /** Produits actifs du compte. Usage `sauvegarde` : aucun, sans appel au site. */
   droits(): Promise<DroitsV3>;
   /** Le jeton est-il encore valable (GET /api/v2/appareil) ? Révoqué : lien oublié ici. */
   verifier(): Promise<EtatAppareilV3>;
-  /** Packs achetés pas encore confirmés ; null si non relié, révoqué ou injoignable. */
+  /** Packs achetés pas encore confirmés ; null si non relié, révoqué ou injoignable. Usage `sauvegarde` : [] sans appel. */
   credits(): Promise<CreditV3[] | null>;
   /** Le jeu a livré ces crédits (une fois chacun) : la boutique les note. Vrai si le site l'a confirmé. */
   confirmerCredits(ids: string[]): Promise<boolean>;
@@ -222,6 +241,15 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
   const sha256 = o.sha256 ?? sha256ParDefaut;
   const now = o.maintenant ?? (() => Date.now());
   const natif = () => { try { return (o.natif ?? estNatif)(); } catch { return false; } };
+  const usage: UsageCompte = o.usage === 'sauvegarde' ? 'sauvegarde' : 'complet';
+  const sauvegardeSeule = usage === 'sauvegarde';
+  const pageAppli = (dansAppli: boolean) => {
+    try {
+      if (typeof o.appli === 'function') return !!o.appli();
+      if (typeof o.appli === 'boolean') return o.appli;
+      return sauvegardeSeule || dansAppli || estTwa();
+    } catch { return sauvegardeSeule || dansAppli; }
+  };
 
   const delies = new Set<() => void>();
   const oublier = () => {
@@ -332,6 +360,7 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
   }
 
   return {
+    usage,
     appareil,
     lien,
 
@@ -345,7 +374,7 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
       const l = lieu();
       const dansAppli = natif();
       const retour = (dansAppli && o.retourAppli) || o.retour || `${l.origin}/?orbite=retour`;
-      const q = new URLSearchParams({ jeu: o.jeu, ...(connexion ? { mode: 'connexion' } : {}), etat, retour, defi });
+      const q = new URLSearchParams({ jeu: o.jeu, ...(connexion ? { mode: 'connexion' } : {}), etat, retour, defi, ...(pageAppli(dansAppli) ? { appli: '1' } : {}) });
       const url = `${ORBITE}${R.lier}?${q}`;
       if (dansAppli && o.ouvrirAppli) await o.ouvrirAppli(url);
       else l.assign(url);
@@ -386,6 +415,7 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
 
     async droits() {
       if (!lien()) return { etat: 'aucun' };
+      if (sauvegardeSeule) return { etat: 'ok', produits: [] };
       try {
         const r = await appelRelie(R.droits);
         if (!r) return { etat: 'revoque' };
@@ -417,6 +447,7 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
 
     async credits() {
       if (!lien()) return null;
+      if (sauvegardeSeule) return [];
       try {
         const r = await appelRelie(R.credits);
         if (!r?.ok || !Array.isArray(r.corps.credits)) return null;
@@ -429,7 +460,7 @@ export function compteOrbite(o: OptionsCompteOrbite): CompteOrbite {
     },
 
     async confirmerCredits(ids) {
-      if (!lien() || !ids.length) return false;
+      if (!lien() || !ids.length || sauvegardeSeule) return false;
       try {
         const r = await appelRelie(R.confirmerCredits, { corps: { ids: ids.slice(0, 100) } });
         return !!r?.ok;
