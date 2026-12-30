@@ -205,6 +205,10 @@ défaut en développement (`?boutique=non` la coupe).
 vérifié. `provisoireSiInjoignable: true` débloque tout de suite comme les anciennes copies : un définitif est provisoire
 (gardé, vérifié aux lancements suivants, retiré si le serveur le refuse) ; des pièces sont livrées sans vérification.
 
+**Premier jeu à passer à la vérification** : `confiancePossedes: true` garde les définitifs déjà possédés sur
+l'appareil jusqu'à leur première vérification (retirés seulement si le serveur les refuse), au lieu de les cacher tant
+qu'ils ne sont pas revérifiés. Remplace un pré-remplissage de `<prefixe>.achats.verifies`.
+
 ### mesure
 
 ```ts

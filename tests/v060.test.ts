@@ -171,6 +171,32 @@ describe('achats : repli provisoire si le serveur du jeu est injoignable', () =>
   });
 });
 
+describe('achats : confiancePossedes (Cartolette)', () => {
+  const PRODUITS = { complet: { type: 'definitif' as const } };
+  const ACHAT: AchatNatif = { produit: 'complet', jeton: 'jeton-complet-0123456789', etat: 'achete' };
+  const memoire = (d: Record<string, string>) => ({ d, getItem: (k: string) => d[k] ?? null, setItem: (k: string, v: string) => { d[k] = v; }, removeItem: (k: string) => { delete d[k]; } });
+  const natif = (achats: AchatNatif[]): PluginAchats => ({ details: async () => ({ produits: [] }), achats: async () => ({ achats }), acheter: async () => ({ etat: 'annule' }), consommer: async () => {}, addListener: async () => ({ remove: async () => undefined }) });
+  const ouvrir = (s: ReturnType<typeof memoire>, v: 'ok' | 'refuse' | 'injoignable', confiance = true) =>
+    creerBoutique({ prefixe: 'c', produits: PRODUITS, test: false, stockage: s, natif: natif([ACHAT]), verifier: async () => v, ...(confiance ? { confiancePossedes: true } : {}) });
+  it('possédé avant la vérification : gardé hors ligne, vérifié ensuite, retiré si refusé', async () => {
+    expect(ouvrir(memoire({ 'c.achats': '["complet"]' }), 'injoignable', false).possede('complet')).toBe(false);
+    const s = memoire({ 'c.achats': '["complet"]' });
+    const b = ouvrir(s, 'injoignable');
+    expect(b.possede('complet')).toBe(true);
+    await b.initAchats();
+    expect(b.possede('complet')).toBe(true);
+    const ok = ouvrir(s, 'ok');
+    await ok.initAchats();
+    expect(JSON.parse(s.d['c.achats.verifies']!)).toEqual(['complet']);
+    const s2 = memoire({ 'c.achats': '["complet"]' });
+    ouvrir(s2, 'injoignable');
+    const non = ouvrir(s2, 'refuse');
+    await non.initAchats();
+    expect(non.possede('complet')).toBe(false);
+    expect(ouvrir(s2, 'injoignable').possede('complet')).toBe(false);
+  });
+});
+
 describe('serveur/compte : liaison gérée par le serveur du jeu', () => {
   const COMPTE = '0f8fad5b-d9cb-469f-a165-70867728950e';
   const JOUEUR = 'l-0123456789abcdef01234567';

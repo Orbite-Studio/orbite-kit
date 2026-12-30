@@ -91,6 +91,12 @@ export interface OptionsBoutique<P extends string> {
    * Faux par défaut : « en-attente », accordé au lancement suivant une fois vérifié.
    */
   provisoireSiInjoignable?: boolean;
+  /**
+   * Première version du jeu avec `verifier` : les définitifs déjà possédés sur l'appareil restent crus jusqu'à leur
+   * première vérification (retirés seulement si le serveur les refuse). Sans elle, un joueur hors ligne au premier
+   * lancement après la mise à jour perdait son achat jusqu'au lancement suivant. Pris en compte une seule fois.
+   */
+  confiancePossedes?: boolean;
   /** Prix affichés en mode test. */
   prixTest?: Partial<Record<P, string>>;
   /** Délai simulé d'un achat en mode test (ms). */
@@ -142,7 +148,18 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   const ecrire = (k: string, v: string[]) => { try { stockage?.setItem(k, JSON.stringify(v)); } catch { /* stockage plein ou bloqué */ } };
 
   const verifies = new Set<ProduitId>(lire(K_VERIFIES).filter(estProduit));
-  const provisoires = new Set<ProduitId>(o.provisoireSiInjoignable ? lire(K_PROVISOIRES).filter(estProduit) : []);
+  const provisoires = new Set<ProduitId>(lire(K_PROVISOIRES).filter(estProduit));
+  // confiancePossedes, une seule fois : ce qui était possédé avant la vérification devient provisoire
+  const K_CONFIANCE = `${K}.confiance`;
+  if (o.confiancePossedes && verifier) {
+    let fait = true;
+    try { fait = stockage?.getItem(K_CONFIANCE) === '1'; } catch { /* */ }
+    if (!fait) {
+      for (const id of lire(K).filter(estProduit)) if (PRODUITS[id].type === 'definitif' && !verifies.has(id)) provisoires.add(id);
+      ecrire(K_PROVISOIRES, [...provisoires]);
+      try { stockage?.setItem(K_CONFIANCE, '1'); } catch { /* */ }
+    }
+  }
   let sansVerification = false;
   try { sansVerification = stockage?.getItem(K_SANS_VERIF) === '1'; } catch { /* */ }
   /** Un produit gardé en stockage n'est cru que s'il a été vérifié (ou si le serveur ne vérifie pas). */

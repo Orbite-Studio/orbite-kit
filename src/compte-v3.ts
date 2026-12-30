@@ -15,6 +15,7 @@
 // Aucun état au niveau du module : tout vit dans l'objet rendu par compteOrbite (relu à chaque appel).
 import { store as storeParDefaut, type Stockage } from './stockage.js';
 import type { Lieu, Reponse } from './compte.js';
+export type { Lieu, Reponse };
 import type { Transport } from './sauvegarde.js';
 
 // Contrat v3 : « Contrat v3 » dans deploy/README-licences.md du dépôt orbitestudio.

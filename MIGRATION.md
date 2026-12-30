@@ -130,16 +130,19 @@ en option ; voici ce que chaque jeu peut retirer de son code.
    - coupure en build local → automatique, ou `active: false`.
    Avec `reprendre`, l'ancien champ est de nouveau écrit, donc un retour en arrière du jeu garde ses compteurs. Une
    étape finie après un rechargement envoie sa durée, avec `reprise: true`.
-7. **Sauvegarde à un seul emplacement** (Teinte) : `emplacements: emplacementUnique({ lire, ecrire, vide, adopter })`
+7. **Sauvegarde à un seul emplacement** (Teinte, Cartolette) : `emplacements: emplacementUnique({ lire, ecrire, vide, adopter })`
    au lieu d'un `connu` fait à la main. Ou bien `adopterHorsSuivi: true` sur ses `Emplacements`.
 8. **Achats** : pour retrouver le déblocage immédiat quand le serveur du jeu est injoignable (Interligne), ajouter
    `provisoireSiInjoignable: true` à `creerBoutique`.
+   Un jeu qui ajoute `verifier` pour la première fois (Cartolette) : `confiancePossedes: true` garde l'achat d'un joueur
+   hors ligne au premier lancement, au lieu de pré-remplir `<prefixe>.achats.verifies` à la main.
 9. **Serveur, liaison au compte** (Cogito, Frontière, Reelix, Interligne, Enluminure…) : `server/orbite.mjs` ou
    `licences.mjs` → `creerLiaison({ jeu, nom })` de `orbite-kit/serveur/compte`. Les routes du jeu restent les siennes :
    elles appellent `lier`, `connexion`, `droits`, `credits`, `confirmerCredits`, `delier` et `jetonV3` (passage v2 → v3).
    Les jetons de lien sont identiques pour le même secret. Les formes de réponse (`complet`, `actif`…) restent celles du
    jeu.
-10. **Pub** : `import type { Adaptateur } from 'orbite-kit/pub'` au lieu de
+10. **Compte v3** : `import type { Lieu } from 'orbite-kit/compte-v3'` (plus besoin de `orbite-kit/compte`).
+11. **Pub** : `import type { Adaptateur } from 'orbite-kit/pub'` au lieu de
     `Awaited<ReturnType<NonNullable<OptionsPub['fabrique']>>>`. Sous vitest, plus besoin de passer `dev` à
     `detecterPlateforme`.
-11. **Hasard** : `melanger` mélange toujours la liste elle-même (suites inchangées). `copieMelangee` laisse l'original.
+12. **Hasard** : `melanger` mélange toujours la liste elle-même (suites inchangées). `copieMelangee` laisse l'original.
