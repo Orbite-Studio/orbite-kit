@@ -37,8 +37,8 @@ sont intégrés au build par Vite, donc le Dockerfile ne change pas.
 
 ## Utiliser
 
-Chaque module a d'autres options que celles montrées ici ; celles ajoutées en 0.6.0 sont listées dans MIGRATION.md
-(0.5.0 → 0.6.0, points 18 à 20) et décrites dans les commentaires du code.
+Chaque module a d'autres options que celles montrées ici ; celles ajoutées en 0.6.0 et 0.7.0 sont listées dans
+MIGRATION.md (0.5.0 → 0.6.0, points 18 à 20 ; 0.6.0 → 0.7.0) et décrites dans les commentaires du code.
 
 ### stockage
 

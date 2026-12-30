@@ -108,7 +108,10 @@ Tout est dans `migration/plume-pixel-v3/`. Il a été vérifié sur une copie du
   `etape('niveau', numero, 'debut')` et `etape('niveau', numero, 'fin', { duree_s })` : mêmes événements qu'avant.
   Tonnelle : `dureeAuto: 'duree_mur_s'`, `ancienneCleCoupee: 'tonnelle.mesureCoupee'`, `attendreReferrer: false`.
 
-## 0.6.0 → version suivante (en préparation, pas encore publiée)
+## 0.6.0 → 0.7.0
+
+Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.0/orbite-kit-0.7.0.tgz"`.
+Rien n'est obligatoire : sans les nouvelles options, un jeu en 0.6.0 se comporte pareil, aux corrections près.
 
 Corrections, rien à changer dans les jeux :
 - **Rappels :** `creerRappel` et `creerRappels` programment des alarmes inexactes (`isExactNotification: false`). Avec
@@ -120,6 +123,38 @@ Corrections, rien à changer dans les jeux :
   la doc le dit maintenant (Naguère).
 - **Sauvegarde :** un jeton révoqué laisse l'état `delie`, même si le jeu appelle `oublier()` dans `surDelie` (Orbitum,
   Teinte).
+- **Achats :** un `consommable` sans `pieces` (service, Guinguelune) est maintenant consommé une fois livré à
+  `boutique.surAchat(id => …)` (sans écouteur, il attend, comme avant). Retirer le contournement `pieces: 1`.
+- **Serveur :** un refus de Google sur `rembourses` lève `ErreurGoogle` avec `statut` et le message de Google ; `debut`
+  garde 1 h de marge sur les 30 jours.
+
+Nouveau, au choix des jeux :
+- **Compte v3, mode connexion** (Écluse, Tuileau) : `relier({ mode: 'connexion' })` avec
+  `choisirPartie: (parties) => joueur | null` ; au retour, l'appareil reprend une partie existante du compte, sans
+  prendre de place (`appareil()` la rend). **Demande un changement du site** (route `appareils/connexion` et
+  `appareils/reprendre`, contrat en tête de `compte-v3.ts`) : ne pas l'activer avant.
+- **Compte v3, retour dans l'appli Android** (Guinguelune) : `retourAppli: 'https://<jeu>.orbitestudio.com/'` (adresse
+  App Link, utilisée dans l'appli) et `ouvrirAppli: (url) => ouvrirNavigateur(charger)(url)` ;
+  `ecouterRetourApp({ …, navigateur })` ferme l'onglet au retour. Filtre d'intention du manifeste : voir le JSDoc.
+- **Liens d'invitation** (Palissandre) : `ecouterLiens({ charger, hotes, surLien })` (lancement et appUrlOpen, retours
+  Orbite ignorés) et `lienInvitation(base, chemin, params)`.
+- **Rappel avec données :** `creerRappel(…).programmer(h, m, titre, texte, donnees)`.
+- **serveur/compte :** `droitsV3(jetonAppareil)` (droits lus avec le jeton v3, Cogito) ; toutes les réponses sont typées
+  (`ReponseLier`, `ReponseConnexion`, `CreditsLus`…).
+- **Abonnements Play** (Palissandre « Club ») : produit `{ type: 'abonnement', avantages, plan?, offre? }` ; côté serveur
+  `creerVerificateur({ …, abonnements: ['club'] })` (subscriptionsv2, `expire` renvoyé, raison `expire`). Le client
+  demande une copie d'AchatsPlay qui gère les abonnements (celle de Palissandre) ou `pluginNativePurchases`. Frontière
+  (TWA, Digital Goods API) n'a que la partie serveur.
+- **Mesure :** `migrer: (etat) => etat` avec `versionMigration` (une fois, même sur un état au format du kit :
+  Survivors) ; `ancienRefusDansEtat: v => v === '0'` (Orbitum : ancien refus rangé sous la clé d'état).
+- **Polyfills pour les anciens Chrome** (Survivors) : `import 'orbite-kit/polyfills'` en première ligne de `main.ts`
+  (globalThis, at, Object.hasOwn/fromEntries, findLast, replaceAll, Promise.allSettled, AbortSignal.timeout,
+  crypto.randomUUID). La syntaxe `??=` du kit demande `build.target` ≥ `chrome85` ou `es2020` dans Vite.
+- **Qualité :** `paliers: ['tres-legere', 'legere', 'equilibree', 'riche', 'ultra']` et
+  `remontee: { fpsMin: 55, dureeMs: 20000, baissesMax: 2 }` (Frontière) ; `inferieur`, `superieur`, `surRemontee`.
+- **Hasard :** `graineBrassee` et `hasardLehmer` (mêmes suites que Frontière, client et serveur) ; `graineCogito` (même
+  calcul que l'ancienne fonction de Cogito, y compris hors BMP ; `graineJava` reste le vrai `String.hashCode`).
+- **Haptique :** sans geste du joueur (`navigator.userActivation`), la vibration web est sautée sans avertissement.
 
 ## 0.5.0 → 0.6.0
 

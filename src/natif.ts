@@ -1,5 +1,6 @@
 // Fonctions de l'application Android (Capacitor) communes aux jeux : demande d'avis Google Play, rappel quotidien par
-// notification locale, retour du rattachement au compte Orbite par App Link. Sur le web, tout est inerte.
+// notification locale, retour du rattachement au compte Orbite par App Link, liens du jeu (invitations). Sur le web,
+// tout est inerte.
 //
 // Le kit ne dépend d'aucun plugin : le jeu passe la fonction qui charge le sien (import dynamique), par exemple
 //   charger: pluginDe(() => import('@capacitor-community/in-app-review'), 'InAppReview')
@@ -189,8 +190,11 @@ export function creerRappel(o: OptionsRappel) {
     disponible,
     /** Demande l'autorisation (Android 13+ : fenêtre du système). Vrai si accordée. */
     autoriser: (): Promise<boolean> => autoriserNotifications(disponible, charger),
-    /** Programme le rappel tous les jours à heure:minute (heure du téléphone). Remplace le précédent. */
-    async programmer(heure: number, minute: number, titre: string, texte: string): Promise<void> {
+    /**
+     * Programme le rappel tous les jours à heure:minute (heure du téléphone). Remplace le précédent. `donnees` :
+     * rendues au jeu quand le joueur touche la notification (`extra` de localNotificationActionPerformed).
+     */
+    async programmer(heure: number, minute: number, titre: string, texte: string, donnees?: Record<string, unknown>): Promise<void> {
       if (!disponible()) return;
       try {
         const n = await charger();
@@ -202,6 +206,7 @@ export function creerRappel(o: OptionsRappel) {
             ...(o.icone ? { smallIcon: o.icone } : {}),
             // alarme inexacte : sinon le plugin 8.3+ ouvre « Alarmes et rappels » sur Android 12+ (ignoré avant 8.3)
             isExactNotification: false,
+            ...(donnees ? { extra: donnees } : {}),
             schedule: { on: horaire(heure, minute), repeats: true, allowWhileIdle: false },
           }],
         });
@@ -278,12 +283,36 @@ export interface PluginApp {
   getLaunchUrl?(): Promise<{ url?: string } | undefined>;
 }
 
+/** Ce que le kit utilise de @capacitor/browser (onglet de navigateur dans l'app : Custom Tab sur Android). */
+export interface PluginNavigateur {
+  open(o: { url: string }): Promise<void>;
+  close?(): Promise<void>;
+}
+
+/**
+ * Pour compteOrbite({ ouvrirAppli: ouvrirNavigateur(pluginDe(() => import('@capacitor/browser'), 'Browser')) }) :
+ * orbitestudio.com s'ouvre dans un onglet de navigateur au-dessus du jeu, au lieu de quitter l'app. Le retour par App
+ * Link revient dans l'activité du jeu (launchMode="singleTask"), ce qui retire l'onglet ; ecouterRetourApp({
+ * navigateur }) le ferme aussi explicitement. Plugin absent : location.assign (le navigateur du téléphone).
+ */
+export function ouvrirNavigateur(charger: Chargeur<PluginNavigateur>): (url: string) => Promise<void> {
+  const plugin = memo(charger);
+  return async (url) => {
+    try { await (await plugin()).open({ url }); } catch { globalThis.location?.assign(url); }
+  };
+}
+
 export interface OptionsRetourApp {
   charger: Chargeur<PluginApp>;
   compte: Pick<CompteOrbite, 'terminerRetour'>;
   /** Résultat du rattachement (comme compte.terminerRetour() sur le web). */
   surRetour(r: RetourV3): void;
   disponible?: () => boolean;
+  /**
+   * Le plugin @capacitor/browser, si relier() a ouvert orbitestudio.com dans un onglet (ouvrirNavigateur) : l'onglet
+   * est fermé dès qu'un retour est traité (close, sans effet s'il est déjà fermé).
+   */
+  navigateur?: Chargeur<PluginNavigateur>;
 }
 
 /**
@@ -307,6 +336,9 @@ export async function ecouterRetourApp(o: OptionsRetourApp): Promise<() => void>
     vus.add(url);
     const r = await o.compte.terminerRetour(url).catch(() => null);
     if (r) noterVu(url);
+    if (r && o.navigateur) {
+      try { await (await charge(o.navigateur)).close?.(); } catch { /* onglet déjà fermé, plugin absent */ }
+    }
     // adresse de lancement rejouée alors qu'aucune liaison n'était en cours : rien à dire au joueur
     if (!r || (lancement && !r.ok && r.raison === 'etat')) return;
     try { o.surRetour(r); } catch { /* l'affichage du jeu a échoué : l'écoute continue */ }
@@ -319,6 +351,89 @@ export async function ecouterRetourApp(o: OptionsRetourApp): Promise<() => void>
     await traiter((await app.getLaunchUrl?.().catch(() => undefined))?.url, true);
   } catch { /* plugin absent : rien */ }
   return arreter;
+}
+
+// ———————————————————————————————————————————————————————————— liens du jeu (App Links : invitations…)
+
+export interface OptionsLiens {
+  /** pluginDe(() => import('@capacitor/app'), 'App') */
+  charger: Chargeur<PluginApp>;
+  /** Appelé pour chaque lien du jeu reçu (lancement de l'app, ou app déjà ouverte). */
+  surLien(url: URL): void;
+  disponible?: () => boolean;
+  /** Hôtes acceptés (par exemple ['palissandre.orbitestudio.com']) ; par défaut tous. */
+  hotes?: readonly string[];
+  /**
+   * Adresses à ignorer en plus des retours d'orbitestudio.com (?orbite=retour, ou ?code=…&etat=…, laissés à
+   * ecouterRetourApp).
+   */
+  ignorer?: (url: URL) => boolean;
+}
+
+/** Retour du compte Orbite (traité par ecouterRetourApp) : pas un lien d'invitation. */
+const estRetourOrbite = (u: URL) => u.searchParams.get('orbite') === 'retour' || (u.searchParams.has('code') && u.searchParams.has('etat'));
+/** Un même lien reçu deux fois de suite (adresse de lancement puis appUrlOpen) n'est traité qu'une fois. */
+const DOUBLON_MS = 3000;
+
+/**
+ * Liens du jeu ouverts dans l'application Android (App Links : https://<jeu>.orbitestudio.com/partie/…) : l'adresse
+ * qui a lancé l'app, puis celles reçues quand elle tourne déjà. L'adresse de lancement n'est rendue qu'une fois par
+ * session (getLaunchUrl la rend encore après un rechargement de la WebView) ; un lien reçu deux fois en moins de 3 s
+ * aussi. Les retours d'orbitestudio.com sont ignorés (ecouterRetourApp les traite). Sur le web : rien (l'adresse est
+ * celle de la page). Renvoie de quoi arrêter l'écoute. Ne lève jamais d'erreur.
+ *
+ * Manifeste Android, dans l'activité principale (launchMode="singleTask"), un filtre par chemin, par exemple :
+ *   <intent-filter android:autoVerify="true">
+ *     <action android:name="android.intent.action.VIEW" />
+ *     <category android:name="android.intent.category.DEFAULT" />
+ *     <category android:name="android.intent.category.BROWSABLE" />
+ *     <data android:scheme="https" android:host="palissandre.orbitestudio.com" android:pathPrefix="/partie/" />
+ *   </intent-filter>
+ * et public/.well-known/assetlinks.json (empreinte de la clé de signature) sur l'hôte.
+ */
+export async function ecouterLiens(o: OptionsLiens): Promise<() => void> {
+  if (!(o.disponible ?? estNatif)()) return () => {};
+  const CLE_VUS = 'orbite.liensVus';
+  const ss = (): Storage | undefined => { try { return (globalThis as { sessionStorage?: Storage }).sessionStorage; } catch { return undefined; } };
+  const lancementVu = (url: string) => { try { return (JSON.parse(ss()?.getItem(CLE_VUS) ?? '[]') as string[]).includes(url); } catch { return false; } };
+  const noterLancement = (url: string) => {
+    try { const l = (JSON.parse(ss()?.getItem(CLE_VUS) ?? '[]') as string[]).concat(url).slice(-10); ss()?.setItem(CLE_VUS, JSON.stringify(l)); } catch { /* */ }
+  };
+  const recents = new Map<string, number>();
+  const traiter = (url: string | undefined, lancement: boolean) => {
+    if (!url) return;
+    let u: URL;
+    try { u = new URL(url); } catch { return; }
+    if (o.hotes && !o.hotes.includes(u.hostname)) return;
+    if (estRetourOrbite(u)) return;
+    try { if (o.ignorer?.(u)) return; } catch { return; }
+    const t = Date.now();
+    if (t - (recents.get(url) ?? -Infinity) < DOUBLON_MS) return;
+    if (lancement) {
+      if (lancementVu(url)) return;
+      noterLancement(url);
+    }
+    recents.set(url, t);
+    try { o.surLien(u); } catch { /* l'affichage du jeu a échoué : l'écoute continue */ }
+  };
+  let h: { remove(): Promise<void> } | null = null;
+  try {
+    const app = await charge(o.charger);
+    h = await app.addListener('appUrlOpen', (d) => traiter(d.url, false));
+    traiter((await app.getLaunchUrl?.().catch(() => undefined))?.url, true);
+  } catch { /* plugin absent : les liens ouvrent le navigateur */ }
+  return () => { void h?.remove().catch(() => undefined); };
+}
+
+/**
+ * Lien à partager (invitation…) : base (https://palissandre.orbitestudio.com), chemin (/partie/ab12cd), paramètres
+ * (ceux qui valent null ou undefined sont omis). Il ouvre le jeu dans le navigateur, ou l'app si elle est installée
+ * (App Link, voir ecouterLiens).
+ */
+export function lienInvitation(base: string, chemin = '/', params: Record<string, string | number | boolean | null | undefined> = {}): string {
+  const u = new URL(`${base.replace(/\/+$/, '')}/${chemin.replace(/^\/+/, '')}`);
+  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined) u.searchParams.set(k, String(v));
+  return u.toString();
 }
 
 // ———————————————————————————————————————————————————————————— Install Referrer

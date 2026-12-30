@@ -14,19 +14,30 @@
 // sur l'appareil). Rien n'est gardé : ni le jeton d'achat, ni d'information sur l'acheteur.
 // Au démarrage du serveur : await verifier.annoncer() écrit « achats réels : vérifiés » ou « … fermés (<raison>) ».
 // Serveur qui crédite lui-même les achats (Corsaven) : verifier.lire, verifier.consommer, verifier.rembourses.
+// Abonnements (option `abonnements`) : lus par purchases.subscriptionsv2, valables tant qu'ils sont en cours (actif,
+// délai de grâce, ou résilié mais pas encore expiré) ; la réponse donne leur expiration (`expire`, ms).
 // Aucune dépendance : signature RS256 par WebCrypto (crypto.subtle), présent dans Node.
 
 const PORTEE = 'https://www.googleapis.com/auth/androidpublisher';
 const API = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications';
 /** Google ne rend les achats remboursés que sur 30 jours. */
 const TRENTE_JOURS = 30 * 24 * 3600_000;
+/** Marge prise à l'intérieur des 30 jours : une heure (avec une minute, Google répondait parfois 400). */
+const MARGE_REMBOURSES = 3600_000;
 /** Délai minimal entre deux relectures d'une clé absente ou invalide. */
 const RELECTURE_MS = 30_000;
 
 export interface CompteService { client_email: string; private_key: string; token_uri?: string }
 
-export type Raison = 'non-configure' | 'invalide' | 'google' | 'inconnu' | 'annule' | 'en-attente' | 'consomme' | 'autre-compte' | `google-${number}`;
-export interface ResultatVerification { ok: boolean; statut: number; raison?: Raison }
+export type Raison = 'non-configure' | 'invalide' | 'google' | 'inconnu' | 'annule' | 'en-attente' | 'consomme' | 'autre-compte'
+  | 'expire' | `google-${number}`;
+/** expire : abonnement seulement, date d'expiration de la période en cours (ms depuis 1970). */
+export interface ResultatVerification { ok: boolean; statut: number; raison?: Raison; expire?: number }
+
+/** Erreur de Google (remboursements) : statut HTTP et message de Google (error.message du corps JSON). */
+export class ErreurGoogle extends Error {
+  constructor(message: string, readonly statut: number, readonly google?: string) { super(message); this.name = 'ErreurGoogle'; }
+}
 
 /** Pourquoi les achats réels sont fermés (voir verifier.etat()). */
 export type RaisonFermeture = 'cle-absente' | 'cle-illisible' | 'cle-invalide' | 'jeton-refuse';
@@ -48,8 +59,25 @@ export interface AchatGoogle {
   purchaseTimeMillis?: string;
   [champ: string]: unknown;
 }
-/** Lecture brute d'un achat : achat présent seulement si Google l'a rendu (statut 200, sans raison). */
-export interface LectureAchat { statut: number; raison?: Raison; achat?: AchatGoogle }
+/** Abonnement tel que le rend Google (purchases.subscriptionsv2.get), sans transformation. */
+export interface AbonnementGoogle {
+  /** SUBSCRIPTION_STATE_ACTIVE, _IN_GRACE_PERIOD, _CANCELED (résilié, valable jusqu'à l'expiration), _ON_HOLD, _PAUSED,
+   *  _EXPIRED, _PENDING, _PENDING_PURCHASE_CANCELED. */
+  subscriptionState?: string;
+  /** ACKNOWLEDGEMENT_STATE_PENDING ou ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED. */
+  acknowledgementState?: string;
+  /** Une ligne par abonnement acheté : productId, expiryTime (RFC 3339)… */
+  lineItems?: { productId?: string; expiryTime?: string; [champ: string]: unknown }[];
+  externalAccountIdentifiers?: { obfuscatedExternalAccountId?: string; obfuscatedExternalProfileId?: string; [champ: string]: unknown };
+  latestOrderId?: string;
+  startTime?: string;
+  [champ: string]: unknown;
+}
+/**
+ * Lecture brute d'un achat : achat présent seulement si Google l'a rendu (statut 200, sans raison). Pour un produit de
+ * l'option `abonnements` : abonnement (subscriptionsv2) à la place d'achat.
+ */
+export interface LectureAchat { statut: number; raison?: Raison; achat?: AchatGoogle; abonnement?: AbonnementGoogle }
 
 /** Achat remboursé ou annulé (purchases.voidedpurchases). */
 export interface Remboursement {
@@ -91,6 +119,8 @@ export interface OptionsVerificateur {
   paquet: string;
   definitifs: readonly string[];
   consommables: readonly string[];
+  /** Abonnements Google Play (identifiants des abonnements, pas des forfaits de base). Aucun par défaut. */
+  abonnements?: readonly string[];
   /**
    * Clé du compte de service : son JSON, ou le chemin d'un fichier qui le contient (valeur qui ne commence pas par
    * « { »). Par défaut, GOOGLE_PLAY_COMPTE_SERVICE. Relue au premier usage, puis gardée ; absente ou invalide, relue au
@@ -112,13 +142,16 @@ export interface OptionsVerificateur {
 
 export interface Verificateur {
   (produit: unknown, jeton: unknown, fetchFn?: typeof fetch, options?: OptionsVerification): Promise<ResultatVerification>;
-  /** Lecture brute de l'achat chez Google, sans le confirmer ni le consommer (produit hors catalogue accepté). */
+  /**
+   * Lecture brute de l'achat chez Google, sans le confirmer ni le consommer (produit hors catalogue accepté ; un
+   * produit de `abonnements` est lu par subscriptionsv2 et rendu dans `abonnement`).
+   */
   lire(produit: unknown, jeton: unknown, fetchFn?: typeof fetch): Promise<LectureAchat>;
   /** Consomme l'achat chez Google (le serveur crédite le joueur, puis consomme). */
   consommer(produit: unknown, jeton: unknown, fetchFn?: typeof fetch): Promise<ResultatVerification>;
   /**
-   * Achats remboursés ou annulés depuis `debut`. Liste vide sans clé ; lève une erreur si Google refuse ou est
-   * injoignable (à retenter plus tard).
+   * Achats remboursés ou annulés depuis `debut` (au plus tôt 30 jours moins une heure). Liste vide sans clé ; lève une
+   * erreur si Google refuse (ErreurGoogle : statut et message de Google) ou est injoignable (à retenter plus tard).
    */
   rembourses(o?: OptionsRembourses): Promise<Remboursement[]>;
   /** Jeton d'accès Google (gardé en mémoire, une seule demande à la fois), ou null sans clé ou si Google refuse. */
@@ -176,7 +209,7 @@ async function lireFichierNode(chemin: string): Promise<string> {
 class ErreurJeton extends Error { constructor(m: string, readonly raison: RaisonFermeture) { super(m); } }
 
 export function creerVerificateur(o: OptionsVerificateur): Verificateur {
-  const definitifs = new Set(o.definitifs), consommables = new Set(o.consommables);
+  const definitifs = new Set(o.definitifs), consommables = new Set(o.consommables), abonnements = new Set(o.abonnements ?? []);
   const log = o.journal ?? ((m: string) => console.error(m));
   const now = o.maintenant ?? (() => Date.now());
   const source = o.compteService ?? (() => env().GOOGLE_PLAY_COMPTE_SERVICE);
@@ -271,11 +304,15 @@ export function creerVerificateur(o: OptionsVerificateur): Verificateur {
     }
   }
 
+  const urlAbonnement = (jeton: string) =>
+    `${API}/${encodeURIComponent(o.paquet)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(jeton)}`;
+
   async function lireAchat(c: CompteService, produit: string, jeton: string, fetchFn: typeof fetch): Promise<LectureAchat & { auth?: Record<string, string> }> {
     const auth = await entetes(c, fetchFn);
     if (!auth) return { raison: 'google', statut: 502 };
+    const abonnement = abonnements.has(produit);
     let r: Response;
-    try { r = await fetchFn(urlAchat(produit, jeton), { headers: auth, signal: AbortSignal.timeout(8000) }); } catch (e) {
+    try { r = await fetchFn(abonnement ? urlAbonnement(jeton) : urlAchat(produit, jeton), { headers: auth, signal: AbortSignal.timeout(8000) }); } catch (e) {
       log(`[achats] Google Play injoignable : ${(e as Error).message}`);
       return { raison: 'google', statut: 502 };
     }
@@ -288,16 +325,43 @@ export function creerVerificateur(o: OptionsVerificateur): Verificateur {
       log('[achats] réponse de Google Play illisible');
       return { raison: 'google', statut: 502 };
     }
-    return { statut: 200, achat: achat as AchatGoogle, auth };
+    return abonnement ? { statut: 200, abonnement: achat as AbonnementGoogle, auth } : { statut: 200, achat: achat as AchatGoogle, auth };
+  }
+
+  /** Vérifie un abonnement lu par subscriptionsv2 : en cours (expire donnée), confirmé s'il ne l'est pas encore. */
+  async function verifierAbonnement(produit: string, jeton: string, abo: AbonnementGoogle, auth: Record<string, string>, f: typeof fetch, opts: OptionsVerification): Promise<ResultatVerification> {
+    const lignes = (Array.isArray(abo.lineItems) ? abo.lineItems : []).filter((l) => l && l.productId === produit);
+    if (!lignes.length) return { ok: false, raison: 'inconnu', statut: 200 };
+    const etat = abo.subscriptionState;
+    if (etat === 'SUBSCRIPTION_STATE_PENDING') return { ok: false, raison: 'en-attente', statut: 200 };
+    if (etat === 'SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED') return { ok: false, raison: 'annule', statut: 200 };
+    const dates = lignes.map((l) => Date.parse(String(l.expiryTime ?? ''))).filter((t) => Number.isFinite(t));
+    const expire = dates.length ? Math.max(...dates) : undefined;
+    // actif ou délai de grâce : valable ; résilié : valable jusqu'à l'expiration ; suspendu, en pause, expiré : non
+    const enCours = etat === 'SUBSCRIPTION_STATE_ACTIVE' || etat === 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'
+      || (etat === 'SUBSCRIPTION_STATE_CANCELED' && expire !== undefined && expire > now());
+    if (!enCours) return { ok: false, raison: 'expire', statut: 200, ...(expire !== undefined ? { expire } : {}) };
+    const compte = abo.externalAccountIdentifiers?.obfuscatedExternalAccountId;
+    if (opts.compte && typeof compte === 'string' && compte && compte !== opts.compte) return { ok: false, raison: 'autre-compte', statut: 200 };
+    if (abo.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING') {
+      const url = `${API}/${encodeURIComponent(o.paquet)}/purchases/subscriptions/${encodeURIComponent(produit)}/tokens/${encodeURIComponent(jeton)}:acknowledge`;
+      const a = await f(url, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(8000) }).catch(() => null);
+      if (!a?.ok) {
+        log(`[achats] confirmation de l'abonnement refusée (${a?.status ?? 'réseau'})`);
+        if (o.confirmationBloquante) return { ok: false, raison: 'google', statut: 502 };
+      }
+    }
+    return { ok: true, statut: 200, ...(expire !== undefined ? { expire } : {}) };
   }
 
   const verifier = (async (produit: unknown, jeton: unknown, fetchFn?: typeof fetch, opts: OptionsVerification = {}): Promise<ResultatVerification> => {
     const f = fetchFn ?? o.fetch ?? fetch;
     const k = await chargerCle();
     if (!k.ok) return { ok: false, raison: 'non-configure', statut: 503 };
-    if (typeof produit !== 'string' || !(definitifs.has(produit) || consommables.has(produit)) || !jetonValide(jeton))
+    if (typeof produit !== 'string' || !(definitifs.has(produit) || consommables.has(produit) || abonnements.has(produit)) || !jetonValide(jeton))
       return { ok: false, raison: 'invalide', statut: 400 };
     const l = await lireAchat(k.compte, produit, jeton, f);
+    if (l.abonnement && l.auth) return verifierAbonnement(produit, jeton, l.abonnement, l.auth, f, opts);
     if (!l.achat || !l.auth) return { ok: false, statut: l.statut, ...(l.raison ? { raison: l.raison } : {}) };
     const achat = l.achat;
     // purchaseState : 0 payé, 1 annulé (remboursé), 2 en attente (paiement en espèces, par exemple)
@@ -356,7 +420,7 @@ export function creerVerificateur(o: OptionsVerificateur): Verificateur {
     if (!k.ok) return [];
     const auth = await entetes(k.compte, f);
     if (!auth) throw new Error('remboursements : jeton Google refusé');
-    const plusTot = now() - TRENTE_JOURS + 60_000;
+    const plusTot = now() - TRENTE_JOURS + MARGE_REMBOURSES;
     const debut = Math.max(plusTot, Math.floor(r.debut ?? plusTot));
     const pages = Math.max(1, Math.min(50, Math.floor(r.pages ?? 5)));
     const liste: Remboursement[] = [];
@@ -367,7 +431,14 @@ export function creerVerificateur(o: OptionsVerificateur): Verificateur {
       if (page) q.set('token', page);
       const rep = await f(`${API}/${encodeURIComponent(o.paquet)}/purchases/voidedpurchases?${q}`, { headers: auth, signal: AbortSignal.timeout(10_000) });
       if (rep.status === 401) acces = { valeur: '', expire: 0 };
-      if (!rep.ok) throw new Error(`remboursements refusés par Google (${rep.status})`);
+      if (!rep.ok) {
+        // le message de Google dit pourquoi (startTime trop ancien, droits du compte de service…)
+        const corps = await rep.text().catch(() => '');
+        let message: string | undefined;
+        try { const m = (JSON.parse(corps) as { error?: { message?: unknown } })?.error?.message; if (typeof m === 'string' && m) message = m; } catch { /* corps non JSON */ }
+        message ??= corps.trim().slice(0, 300) || undefined;
+        throw new ErreurGoogle(`remboursements refusés par Google (${rep.status})${message ? ` : ${message}` : ''}`, rep.status, message);
+      }
       let x: { voidedPurchases?: unknown; tokenPagination?: { nextPageToken?: unknown } };
       try { x = (await rep.json()) as typeof x; } catch { throw new Error('remboursements : réponse de Google illisible'); }
       for (const v of Array.isArray(x?.voidedPurchases) ? (x.voidedPurchases as Record<string, unknown>[]) : []) {
@@ -426,7 +497,7 @@ export function creerVerificateur(o: OptionsVerificateur): Verificateur {
 
 /**
  * Réponse HTTP de POST /api/achats/verifier, telle que l'attend orbite-kit/achats (verificateurServeur) :
- * 200 { ok, raison? }, 400, 502, ou 503 { erreur: 'verification_indisponible' }. options.compte : compte obfusqué
+ * 200 { ok, raison?, expire? } (expire : abonnement), 400, 502, ou 503 { erreur: 'verification_indisponible' }. options.compte : compte obfusqué
  * attendu du joueur (jetonCompteApp), voir OptionsVerification.
  */
 export async function repondreVerification(verifier: Verificateur, corps: unknown, options?: OptionsVerification): Promise<{ statut: number; corps: Record<string, unknown> }> {
@@ -434,7 +505,7 @@ export async function repondreVerification(verifier: Verificateur, corps: unknow
   let r: ResultatVerification;
   try { r = await (options ? verifier(produit, jeton, undefined, options) : verifier(produit, jeton)); } catch { r = { ok: false, raison: 'google', statut: 502 }; }
   if (r.raison === 'non-configure') return { statut: 503, corps: { erreur: 'verification_indisponible' } };
-  return { statut: r.statut, corps: { ok: r.ok, ...(r.raison ? { raison: r.raison } : {}) } };
+  return { statut: r.statut, corps: { ok: r.ok, ...(r.raison ? { raison: r.raison } : {}), ...(r.expire !== undefined ? { expire: r.expire } : {}) } };
 }
 
 /** Origines de l'application Capacitor (WebView Android et iOS), à autoriser en CORS sur cette route. */

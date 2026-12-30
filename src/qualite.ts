@@ -6,6 +6,8 @@
 // 2. En jeu, on mesure les images par seconde pendant les animations et on s'en souvient : sous ~50 i/s en riche, on
 //    coupe les effets ; sous ~40 i/s en équilibrée, on passe en légère ; jamais pour un téléphone bridé à 30 i/s
 //    (économie d'énergie), où alléger n'y changerait rien (ni de riche à équilibrée, ni d'équilibrée à légère). Si le joueur choisit sa qualité, la mesure ne touche à rien.
+// 3. En option (0.7.0) : d'autres paliers que les trois du studio (`paliers`, Frontière), et la remontée d'un palier quand
+//    l'appareil reste fluide (`remontee`), sans dépasser la sonde ni revenir vers un palier quitté (pas de va-et-vient).
 import { store, type Stockage } from './stockage.js';
 
 export type Qualite = 'riche' | 'equilibree' | 'legere';
@@ -81,9 +83,6 @@ export function familleGpu(gpu: string): string {
   return gpu === 'inconnu' ? 'inconnu' : 'autre';
 }
 
-const RANG: Record<Qualite, number> = { legere: 0, equilibree: 1, riche: 2 };
-const estQualite = (v: unknown): v is Qualite => v === 'riche' || v === 'equilibree' || v === 'legere';
-
 export const inferieure = (q: Qualite): Qualite | null => (q === 'riche' ? 'equilibree' : q === 'equilibree' ? 'legere' : null);
 
 /** Pixels réels par pixel CSS. Riche : toute la résolution de l'écran ; jamais sous 2× (image floue). */
@@ -109,7 +108,10 @@ export function palierSuivant(q: Qualite, imagesMs: number[], imagesMin = 20): Q
   return med > 25 && !bride30 ? 'legere' : null;
 }
 
-export interface OptionsQualite {
+/** Paliers par défaut, du plus léger au plus riche. */
+export const PALIERS: readonly Qualite[] = ['legere', 'equilibree', 'riche'];
+
+export interface OptionsQualite<P extends string = Qualite> {
   /** Préfixe des clés : « tuileau » → tuileau.qualiteMesuree, tuileau.qualiteChoisie. */
   prefixe: string;
   /** Vrai : revenir à « auto » garde la qualité retenue par la mesure (appareil trop lent). Faux par défaut : tout est remesuré. */
@@ -119,15 +121,37 @@ export interface OptionsQualite {
   recherche?: () => string;
   /** GPU faibles propres au jeu, pour sonder() (voir OptionsSonde). */
   gpuFaibles?: readonly (string | RegExp)[];
+  /**
+   * Paliers du jeu, du plus léger au plus riche (au moins deux, sans doublon). Défaut : PALIERS (legere, equilibree,
+   * riche). Le plus riche descend sous ~50 i/s, les autres sous ~40 i/s (sauf bridé à 30 i/s), le plus léger jamais.
+   */
+  paliers?: readonly P[];
+  /**
+   * Plafond de l'appareil selon la sonde (sonder/decider ne connaissent que trois niveaux). Défaut : legere → le
+   * premier palier, equilibree → celui du milieu (arrondi vers le bas), riche → le dernier.
+   */
+  depuisSonde?: (niveau: Qualite) => P;
+  /**
+   * Remontée d'un palier quand la médiane reste à au moins `fpsMin` i/s pendant `dureeMs` (fenêtres de mesure
+   * entières), en auto seulement : jamais au-dessus du plafond de l'appareil (la sonde), ni vers un palier que la mesure
+   * a quitté `baissesMax` fois (1 par défaut) depuis le chargement de la page (pas de va-et-vient). Sans cette option, la
+   * mesure ne fait que descendre (comme en 0.6.0).
+   */
+  remontee?: { fpsMin: number; dureeMs: number; baissesMax?: number };
 }
 
-export interface OptionsMesure {
+export interface OptionsMesure<P extends string = Qualite> {
   /** Durée d'une fenêtre de mesure (2000 ms). */
   fenetreMs?: number;
   /** Temps d'images ignoré au début, et après reinitialiser() (0 ms) : chargement, première animation. */
   ignorerDebutMs?: number;
   /** Sous ce nombre d'images dans une fenêtre, l'appareil est jugé trop lent (20). */
   imagesMin?: number;
+  /**
+   * Avec l'option `remontee` : appelé après une remontée, avec le nouveau palier, déjà retenu (plafond()). Le jeu
+   * applique effective(sonde) ou ce palier.
+   */
+  surRemontee?: (q: P) => void;
 }
 
 export interface MesureImages {
@@ -139,45 +163,82 @@ export interface MesureImages {
   fps(): number | null;
 }
 
-export interface ReglageQualite {
+export interface ReglageQualite<P extends string = Qualite> {
+  /** Paliers du jeu, du plus léger au plus riche. */
+  readonly paliers: readonly P[];
   /** Choix du joueur : 'auto' (défaut) ou un niveau imposé. */
-  choisie(): Qualite | 'auto';
+  choisie(): P | 'auto';
   /** Revenir en auto oublie aussi ce que la mesure avait constaté. */
-  choisir(q: Qualite | 'auto'): void;
+  choisir(q: P | 'auto'): void;
   /** Le choix du joueur, sinon la sonde plafonnée par la mesure (ou ?qualite=… en essai). */
-  effective(s: Sonde): Qualite;
+  effective(s: Sonde): P;
   /** La mesure a constaté que ce niveau suffit. */
-  retenirLent(q: Qualite): void;
+  retenirLent(q: P): void;
   /** Qualité retenue par la mesure (clé <prefixe>.qualiteMesuree), null si aucune. */
-  plafond(): Qualite | null;
+  plafond(): P | null;
+  /** Palier juste en dessous (null pour le plus léger). */
+  inferieur(q: P): P | null;
+  /** Palier juste au-dessus (null pour le plus riche). */
+  superieur(q: P): P | null;
   /** Sonde de l'appareil, avec les gpuFaibles du jeu. */
   sonder(): Sonde;
   /** Mesure des images par seconde ; `surLent` après deux fenêtres d'environ 2 s trop lentes. */
-  mesure(surLent: () => void, qualite: () => Qualite, o?: OptionsMesure): MesureImages;
+  mesure(surLent: () => void, qualite: () => P, o?: OptionsMesure<P>): MesureImages;
 }
 
-export function creerQualite(o: OptionsQualite): ReglageQualite {
+export function creerQualite<P extends string = Qualite>(o: OptionsQualite<P>): ReglageQualite<P> {
   const ls = o.stockage ?? store;
   const CLE = `${o.prefixe}.qualiteMesuree`, CHOIX = `${o.prefixe}.qualiteChoisie`;
+  const paliers = (o.paliers ?? PALIERS) as readonly P[];
+  if (paliers.length < 2 || new Set(paliers).size !== paliers.length) {
+    throw new Error('orbite-kit/qualite : `paliers` demande au moins deux paliers, sans doublon.');
+  }
+  const rang = (q: P): number => paliers.indexOf(q);
+  const est = (v: unknown): v is P => typeof v === 'string' && paliers.includes(v as P);
+  const dernier = paliers.length - 1;
+  const depuisSonde = o.depuisSonde
+    ?? ((n: Qualite): P => paliers[n === 'riche' ? dernier : n === 'legere' ? 0 : Math.floor(dernier / 2)]!);
+  // rôle d'un palier pour palierSuivant : le plus riche se juge comme « riche », le plus léger ne descend pas
+  const role = (q: P): Qualite => (rang(q) >= dernier ? 'riche' : rang(q) <= 0 ? 'legere' : 'equilibree');
+  const inferieur = (q: P): P | null => (rang(q) > 0 ? paliers[rang(q) - 1]! : null);
+  const superieur = (q: P): P | null => (rang(q) >= 0 && rang(q) < dernier ? paliers[rang(q) + 1]! : null);
   const recherche = o.recherche ?? (() => (typeof location === 'undefined' ? '' : location.search));
-  const choisie = (): Qualite | 'auto' => { const v = ls.get(CHOIX); return estQualite(v) ? v : 'auto'; };
+  const choisie = (): P | 'auto' => { const v = ls.get(CHOIX); return est(v) ? v : 'auto'; };
+  const plafond = (): P | null => { const v = ls.get(CLE); return est(v) ? v : null; };
+  const sonde = () => sonder({ gpuFaibles: o.gpuFaibles });
+  let derniereSonde: Sonde | null = null;
+  // baisses de la mesure depuis chaque palier, depuis le chargement de la page
+  const baisses = new Map<P, number>();
   return {
+    paliers,
     choisie,
     // « auto » repart de zéro (Tuileau), ou garde la qualité retenue par la mesure avec autoGardeMesure (Foodiedrawl)
     choisir(q) { if (q === 'auto') { ls.remove(CHOIX); if (!o.autoGardeMesure) ls.remove(CLE); } else ls.set(CHOIX, q); },
     effective(s) {
-      try { const q = new URLSearchParams(recherche()).get('qualite'); if (estQualite(q)) return q; } catch { /* */ }
+      derniereSonde = s;
+      try { const q = new URLSearchParams(recherche()).get('qualite'); if (est(q)) return q; } catch { /* */ }
       const c = choisie();
       if (c !== 'auto') return c;
-      const max = ls.get(CLE);
-      return estQualite(max) && RANG[max] < RANG[s.niveau] ? max : s.niveau;
+      const max = plafond(), appareil = depuisSonde(s.niveau);
+      return max !== null && rang(max) < rang(appareil) ? max : appareil;
     },
     retenirLent: (q) => { ls.set(CLE, q); },
-    plafond() { const v = ls.get(CLE); return estQualite(v) ? v : null; },
-    sonder: () => sonder({ gpuFaibles: o.gpuFaibles }),
+    plafond,
+    inferieur,
+    superieur,
+    sonder: sonde,
     mesure(surLent, qualite, om = {}) {
       const fenetre = om.fenetreMs ?? 2000, ignorer = om.ignorerDebutMs ?? 0, imagesMin = om.imagesMin ?? 20;
-      let t = 0, images: number[] = [], lentes = 0, ignore = 0, dernier: number | null = null;
+      const rem = o.remontee, baissesMax = Math.max(1, rem?.baissesMax ?? 1);
+      let t = 0, images: number[] = [], lentes = 0, ignore = 0, fpsFenetre: number | null = null, rapide = 0;
+      const remonter = (q: P): void => {
+        const cible = superieur(q);
+        if (cible === null || (baisses.get(cible) ?? 0) >= baissesMax) return;
+        derniereSonde ??= sonde();
+        if (rang(cible) > rang(depuisSonde(derniereSonde.niveau))) return;
+        ls.set(CLE, cible);
+        om.surRemontee?.(cible);
+      };
       return {
         image(dtMs) {
           if (dtMs > 250 || choisie() !== 'auto') return;
@@ -187,14 +248,23 @@ export function creerQualite(o: OptionsQualite): ReglageQualite {
           // moins de 20 images en 2 s (moins de 10 images/s) : trop lent, palierSuivant ne sait pas conclure
           const q = qualite();
           const med = mediane(images);
-          dernier = med > 0 ? 1000 / med : null;
-          const lent = images.length < imagesMin ? q !== 'legere' : !!palierSuivant(q, images, imagesMin);
+          fpsFenetre = med > 0 ? 1000 / med : null;
+          const lent = images.length < imagesMin ? rang(q) > 0 : !!palierSuivant(role(q), images, imagesMin);
+          const duree = t;
           t = 0; images = [];
           lentes = lent ? lentes + 1 : 0;
-          if (lentes >= 2) { lentes = 0; surLent(); }
+          if (lentes >= 2) {
+            lentes = 0; rapide = 0;
+            baisses.set(q, (baisses.get(q) ?? 0) + 1);
+            surLent();
+            return;
+          }
+          if (!rem) return;
+          rapide = !lent && fpsFenetre !== null && fpsFenetre >= rem.fpsMin ? rapide + duree : 0;
+          if (rapide >= rem.dureeMs) { rapide = 0; lentes = 0; remonter(q); }
         },
-        reinitialiser() { t = 0; images = []; lentes = 0; ignore = 0; dernier = null; },
-        fps: () => dernier,
+        reinitialiser() { t = 0; images = []; lentes = 0; ignore = 0; fpsFenetre = null; rapide = 0; },
+        fps: () => fpsFenetre,
       };
     },
   };

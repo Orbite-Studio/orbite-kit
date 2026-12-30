@@ -1,6 +1,6 @@
 {
   "name": "orbite-kit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Briques communes des jeux Orbite Studio : stockage, compte Orbite, sauvegarde en ligne (puis serveur, mesure, pub, achats)",
   "type": "module",
   "license": "UNLICENSED",
@@ -25,6 +25,10 @@
     "./sauvegarde": {
       "types": "./dist/sauvegarde.d.ts",
       "default": "./dist/sauvegarde.js"
+    },
+    "./polyfills": {
+      "types": "./dist/polyfills.d.ts",
+      "default": "./dist/polyfills.js"
     },
     "./plateforme": {
       "types": "./dist/plateforme.d.ts",
@@ -75,7 +79,9 @@
       "default": "./dist/serveur-compte.js"
     }
   },
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/polyfills.js"
+  ],
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

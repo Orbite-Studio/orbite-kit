@@ -15,13 +15,56 @@ export function graineDe(texte: string): number {
 }
 
 /**
- * Graine 32 bits « à la Java » (String.hashCode : h = h * 31 + code, sur 32 bits signés), celle de Cogito. Pour
- * hasardDuJour(jeu, jour, { graine: graineJava }) quand le jeu tirait déjà ses suites ainsi.
+ * Graine 32 bits « à la Java » (String.hashCode : h = h * 31 + code, sur 32 bits signés), unité UTF-16 par unité
+ * (charCodeAt, comme Java : un émoji compte pour deux). Pour hasardDuJour(jeu, jour, { graine: graineJava }) quand le
+ * jeu tirait déjà ses suites ainsi. L'ancien calcul de Cogito lisait les caractères un par un : graineCogito.
  */
 export function graineJava(texte: string): number {
   let h = 0;
   for (let i = 0; i < texte.length; i++) h = (h * 31 + texte.charCodeAt(i)) | 0;
   return h;
+}
+
+/**
+ * Graine de Cogito avant le kit, à l'identique : h × 31 + code sur 32 bits, mais **caractère par caractère** (for…of :
+ * un caractère hors BMP, un émoji, compte une seule fois, par sa première unité UTF-16), rendue non signée.
+ * Diffère de graineJava (vrai String.hashCode de Java, unité UTF-16 par unité) seulement hors BMP ; même suite
+ * avec hasard() pour tout texte sans émoji ni caractère rare (hasard() lit la graine en non signé).
+ */
+export function graineCogito(texte: string): number {
+  let h = 0;
+  for (const c of texte) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0;
+  return h >>> 0;
+}
+
+/**
+ * Brassage final de murmur3 (fmix32) : deux entrées voisines donnent des sorties très différentes. Entier non signé.
+ * Exact partout (Math.imul), donc identique au serveur Node et au navigateur.
+ */
+export function brasser32(h: number): number {
+  let x = h | 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x85ebca6b);
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35);
+  x ^= x >>> 16;
+  return x >>> 0;
+}
+
+/**
+ * graineDe (FNV-1a) puis brasser32 : la graine du défi du jour de Frontière (shared/seed.mjs, dailySeed), partagée
+ * avec son serveur : graineBrassee(`frontiere:${date}`) === dailySeed(date).
+ */
+export const graineBrassee = (texte: string): number => brasser32(graineDe(texte));
+
+/**
+ * Générateur de Lehmer « standard minimal » (Park-Miller : s = s × 16807 mod 2³¹ − 1), nombres dans [0, 1). Celui des
+ * cartes de Frontière (obstacles de grid.ts), à l'identique : l'état de départ est pris tel quel (comme le jeu, sans
+ * réduction ; 0 ou un multiple de 2³¹ − 1 donne toujours 0).
+ */
+export function hasardLehmer(etat: number): Hasard {
+  let s = etat;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
 }
 
 /** Sortie de mulberry32 pour un état déjà avancé : entier 32 bits non signé. */

@@ -30,8 +30,17 @@ export type Haptique<N extends string> = Record<N, () => void> & {
   vibrer(m: Motif): void;
 };
 
+/**
+ * navigator.vibrate, seulement après un premier geste du joueur : avant, Chrome refuse et écrit « Blocked call to
+ * navigator.vibrate » dans la console. Sans navigator.userActivation (Safari ancien, Firefox), on tente comme avant.
+ * Un moteur passé en `vibrer` (Capacitor Haptics, natif) n'est pas concerné.
+ */
 const vibrerParDefaut = (m: Motif) => {
-  try { (globalThis.navigator as Navigator | undefined)?.vibrate?.(m); } catch { /* */ }
+  try {
+    const nav = globalThis.navigator as (Navigator & { userActivation?: { hasBeenActive: boolean } }) | undefined;
+    if (nav?.userActivation && !nav.userActivation.hasBeenActive) return;
+    nav?.vibrate?.(m);
+  } catch { /* */ }
 };
 
 /** Noms réservés à l'API : un motif ainsi nommé l'écraserait. */

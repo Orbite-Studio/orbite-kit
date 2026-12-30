@@ -11,13 +11,31 @@
 //   verification_indisponible) : l'achat vu par Google Play sur l'appareil suffit.
 // - creditServeur : le serveur du jeu crédite et consomme lui-même (Corsaven) ; l'application ne fait que transmettre.
 // - pluginNativePurchases : adaptateur du plugin @capgo/native-purchases, à la place d'AchatsPlay.
+// - Consommable sans pièces (service : carnet doré de Guinguelune…) : vérifié, livré une fois par achat à surAchat,
+//   puis consommé ; jamais « possédé ».
+// - Abonnements Play (type 'abonnement', Club de Palissandre) : possédés tant qu'ils sont en cours (liste de Google au
+//   démarrage, date d'expiration donnée par le serveur), avantages comme un définitif. AchatsPlay doit savoir lire et
+//   acheter les abonnements (version de Palissandre : details({ abonnements }), achats() → abonnement/abonnementsLus,
+//   acheter({ abonnement: true })) ; pluginNativePurchases les gère.
 
 export interface InfoProduit {
-  type: 'definitif' | 'consommable';
+  /**
+   * 'definitif' : acheté une fois, possédé. 'consommable' : acheté autant de fois que voulu ; avec `pieces`, livré à
+   * surPieces, sans `pieces` (un service), livré à surAchat. 'abonnement' : abonnement Google Play, possédé tant qu'il
+   * est en cours.
+   */
+  type: 'definitif' | 'consommable' | 'abonnement';
   /** Pièces (ou autre monnaie) livrées par l'achat. */
   pieces?: number;
-  /** Avantages donnés par un produit définitif possédé : 'sansPub', 'complet'... (voir boutique.avantage). */
+  /** Avantages donnés par un produit définitif ou un abonnement possédé : 'sansPub', 'complet'... (voir boutique.avantage). */
   avantages?: readonly string[];
+  /**
+   * Abonnement : identifiant du forfait de base (base plan) dans la Play Console. Sans lui, l'offre de base du premier
+   * forfait. Exigé par @capgo/native-purchases (trouvé seul s'il manque) ; AchatsPlay prend toujours l'offre de base.
+   */
+  plan?: string;
+  /** Abonnement : identifiant d'une offre (essai, promotion) du forfait ; sans lui, l'offre de base. */
+  offre?: string;
 }
 
 /** Prix d'un produit pour la mesure : montant en unités de la devise (3.99) et code ISO de la devise (EUR) ; {} si inconnu. */
@@ -25,21 +43,28 @@ export type Tarif = { prix: number; devise: string } | Record<string, never>;
 
 export type ResultatAchat = 'achete' | 'en-attente' | 'annule' | 'deja' | 'erreur';
 
-/** Achat tel que le décrit le plugin natif. */
-export interface AchatNatif { produit: string; jeton: string; etat: 'achete' | 'en-attente' }
+/** Achat tel que le décrit le plugin natif (abonnement : vrai pour un abonnement en cours). */
+export interface AchatNatif { produit: string; jeton: string; etat: 'achete' | 'en-attente'; abonnement?: boolean }
 /** API du plugin natif AchatsPlay. */
 export interface PluginAchats {
-  /** prix : texte localisé ; montant (priceAmountMicros / 1e6) et devise (code ISO), facultatifs, pour la mesure. */
-  details(o: { produits: string[]; consommables?: string[] }): Promise<{ produits: { produit: string; prix?: string; montant?: number; devise?: string }[] }>;
-  achats(o: { consommables?: string[] }): Promise<{ achats: AchatNatif[] }>;
-  acheter(o: { produit: string; consommable: boolean }): Promise<{ etat: ResultatAchat; produit?: string; jeton?: string }>;
+  /**
+   * prix : texte localisé ; montant (priceAmountMicros / 1e6) et devise (code ISO), facultatifs, pour la mesure.
+   * Avec `abonnements` (non vide), seuls les abonnements sont décrits (prix récurrent de l'offre de base).
+   */
+  details(o: { produits?: string[]; consommables?: string[]; abonnements?: string[] }): Promise<{ produits: { produit: string; prix?: string; montant?: number; devise?: string }[] }>;
+  /** abonnementsLus : vrai si la liste des abonnements a pu être lue (faux : on garde l'état connu des abonnements). */
+  achats(o: { consommables?: string[]; abonnements?: string[] }): Promise<{ achats: AchatNatif[]; abonnementsLus?: boolean }>;
+  acheter(o: { produit: string; consommable: boolean; abonnement?: boolean; plan?: string; offre?: string }): Promise<{ etat: ResultatAchat; produit?: string; jeton?: string }>;
   consommer(o: { jeton: string }): Promise<void>;
   addListener(e: 'achatMisAJour', f: (a: AchatNatif) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 /** Verdict du serveur du jeu sur un achat. */
 export type Verdict = 'ok' | 'refuse' | 'non-configure' | 'injoignable';
-export type Verificateur<P extends string = string> = (produit: P, jeton: string) => Promise<Verdict>;
+/** Verdict avec la date d'expiration d'un abonnement (ms depuis 1970), rendue par le serveur (repondreVerification). */
+export interface VerdictDetaille { verdict: Verdict; expire?: number }
+/** Un vérificateur rend un Verdict, ou un VerdictDetaille pour un abonnement dont le serveur donne l'expiration. */
+export type Verificateur<P extends string = string> = (produit: P, jeton: string) => Promise<Verdict | VerdictDetaille>;
 
 /** Ce que verificateurServeur ajoute à chaque requête (serveur qui crédite le joueur : qui il est, sa session). */
 export interface OptionsVerificateurServeur {
@@ -59,9 +84,10 @@ export function verificateurServeur(url: string, fetchFn: typeof fetch = (...a) 
         method: 'POST', cache: 'no-store', headers: { ...entetes, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...extra, produit, jeton }), signal: AbortSignal.timeout(10_000),
       });
-      const j = await r.json().catch(() => ({})) as { ok?: boolean; erreur?: string };
+      const j = await r.json().catch(() => ({})) as { ok?: boolean; erreur?: string; expire?: unknown };
       if (r.status === 503 && j.erreur === 'verification_indisponible') return 'non-configure';
-      if (r.ok && j.ok === true) return 'ok';
+      // abonnement : le serveur joint sa date d'expiration
+      if (r.ok && j.ok === true) return typeof j.expire === 'number' && Number.isFinite(j.expire) ? { verdict: 'ok', expire: j.expire } : 'ok';
       if (r.ok && j.ok === false) return 'refuse'; // inconnu de Google, annulé, en attente, déjà consommé
       // 400 { ok: false, raison: 'invalide' } : jeton mal formé ou produit inconnu du serveur (faux service de
       // facturation) : un refus, pas une panne
@@ -145,7 +171,13 @@ export interface Boutique<P extends string> {
   surAchats(f: () => void): () => void;
   /** Pièces achetées : appelé une fois par achat. */
   surPieces(f: (n: number, id: P) => void): () => void;
-  /** Un produit définitif possédé donne cet avantage. */
+  /**
+   * Consommable sans pièces (service) acheté : appelé une fois par achat, avant la consommation chez Google. Achats
+   * faits avant qu'un écouteur soit branché : livrés à son arrivée (comme surPieces). Sans écouteur, rien n'est
+   * consommé (comportement d'avant).
+   */
+  surAchat(f: (id: P) => void): () => void;
+  /** Un produit définitif ou un abonnement possédé donne cet avantage. */
   avantage(a: string): boolean;
 }
 
@@ -157,6 +189,11 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   type ProduitId = P;
   const IDS = Object.keys(PRODUITS) as ProduitId[];
   const CONSOMMABLES = IDS.filter(id => PRODUITS[id].type === 'consommable');
+  const ABONNEMENTS = IDS.filter(id => PRODUITS[id].type === 'abonnement');
+  /** Produits ponctuels (définitifs et consommables) : ceux décrits par details({ produits }). */
+  const PONCTUELS = IDS.filter(id => PRODUITS[id].type !== 'abonnement');
+  /** Possédé tant qu'il n'est pas remboursé (définitif) ou tant qu'il est en cours (abonnement). */
+  const durable = (id: ProduitId) => PRODUITS[id].type !== 'consommable';
   const estProduit = (id: string): id is ProduitId => Object.prototype.hasOwnProperty.call(PRODUITS, id);
   const verifier = test ? null : o.verifier ?? null;
   const K = test ? `${o.prefixe}.achats.test` : `${o.prefixe}.achats`;
@@ -167,6 +204,8 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   const K_SANS_VERIF = `${K}.sans-verification`;
   /** Définitifs accordés à titre provisoire (serveur injoignable lors de l'achat), en attente de vérification. */
   const K_PROVISOIRES = `${K}.provisoires`;
+  /** Date d'expiration (ms) des abonnements, quand le serveur la donne. */
+  const K_EXPIRE = `${K}.expire`;
   const dispo = test || !!natif;
 
   const lire = (k: string): string[] => {
@@ -192,14 +231,24 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   /** Un produit gardé en stockage n'est cru que s'il a été vérifié (ou si le serveur ne vérifie pas). */
   const cru = (id: ProduitId) => !verifier || sansVerification || verifies.has(id) || provisoires.has(id);
   // sur le web (hors mode test), les clés d'achats Google Play ne valent rien : seule la boutique du site compte
-  const possedes = new Set<ProduitId>(dispo ? lire(K).filter(estProduit).filter(id => PRODUITS[id].type === 'definitif').filter(cru) : []);
+  const possedes = new Set<ProduitId>(dispo ? lire(K).filter(estProduit).filter(durable).filter(cru) : []);
+  const expirations = new Map<ProduitId, number>();
+  try {
+    const x = JSON.parse(stockage?.getItem(K_EXPIRE) ?? '{}') as Record<string, unknown>;
+    if (x && typeof x === 'object') for (const [id, t] of Object.entries(x)) if (estProduit(id) && typeof t === 'number') expirations.set(id, t);
+  } catch { /* */ }
+  const sauverExpirations = () => { try { stockage?.setItem(K_EXPIRE, JSON.stringify(Object.fromEntries(expirations))); } catch { /* */ } };
+  /** Abonnement dont la date d'expiration connue est passée (hors ligne : pas encore relu chez Google). */
+  const expire = (id: ProduitId) => { const t = expirations.get(id); return t !== undefined && Date.now() >= t; };
+  const actif = (id: ProduitId) => durable(id) && possedes.has(id) && !expire(id);
   /** Jetons d'achat dont les pièces ont déjà été livrées au jeu (évite tout double crédit). */
   const livres = lire(K_LIVRES);
   const prixConnus = new Map<ProduitId, string>();
   const tarifs = new Map<ProduitId, { prix: number; devise: string }>();
   const ecouteurs = new Set<() => void>();
   const ecouteursPieces = new Set<(n: number, id: ProduitId) => void>();
-  /** Pièces achetées avant qu'un écouteur surPieces soit branché : livrées à son arrivée. */
+  const ecouteursAchat = new Set<(id: ProduitId) => void>();
+  /** Pièces (ou services) achetées avant qu'un écouteur surPieces (ou surAchat) soit branché : livrées à son arrivée. */
   const enAttente: { id: ProduitId; jeton: string }[] = [];
   let init: Promise<void> | null = null;
 
@@ -225,13 +274,17 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   async function livrer(id: ProduitId, jeton: string) {
     if (parServeur) return;
     const info = PRODUITS[id];
+    if (info.type === 'abonnement') return;
     if (livres.includes(jeton)) { if (info.type === 'consommable') await consommer(jeton); return; }
-    if (!info.pieces) return;
-    if (!ecouteursPieces.size) { if (!enAttente.some(a => a.jeton === jeton)) enAttente.push({ id, jeton }); return; }
+    // consommable sans pièces : un service, livré à surAchat
+    const service = info.type === 'consommable' && !info.pieces;
+    if (!info.pieces && !service) return;
+    if (!(service ? ecouteursAchat : ecouteursPieces).size) { if (!enAttente.some(a => a.jeton === jeton)) enAttente.push({ id, jeton }); return; }
     livres.push(jeton);
     if (livres.length > MAX_LIVRES) livres.splice(0, livres.length - MAX_LIVRES);
     ecrire(K_LIVRES, livres); // d'abord noter la livraison, ensuite créditer : jamais deux fois
-    for (const f of [...ecouteursPieces]) { try { f(info.pieces, id); } catch { /* écouteur fautif */ } }
+    if (service) { for (const f of [...ecouteursAchat]) { try { f(id); } catch { /* écouteur fautif */ } } }
+    else for (const f of [...ecouteursPieces]) { try { f(info.pieces!, id); } catch { /* écouteur fautif */ } }
     if (info.type === 'consommable') await consommer(jeton);
   }
 
@@ -251,9 +304,16 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     if (!parServeur && info.type === 'consommable' && livres.includes(a.jeton)) { await consommer(a.jeton); return 'achete'; }
     // crédit par le serveur, sans serveur pour le recevoir : rien à accorder
     if (parServeur && !verifier && info.type === 'consommable') return 'attente';
-    const v: Verdict = verifier ? await verifier(id, a.jeton).catch(() => 'injoignable' as const) : 'ok';
+    const brut = verifier ? await verifier(id, a.jeton).catch(() => 'injoignable' as const) : 'ok';
+    const v: Verdict = typeof brut === 'string' ? brut : brut?.verdict ?? 'injoignable';
+    if (info.type === 'abonnement' && v === 'ok') {
+      const t = typeof brut === 'object' && typeof brut.expire === 'number' && Number.isFinite(brut.expire) ? brut.expire : undefined;
+      if (t !== undefined) { if (expirations.get(id) !== t) { expirations.set(id, t); sauverExpirations(); } }
+      else if (expirations.delete(id)) sauverExpirations();
+    }
     if (v === 'refuse') {
       let change = false;
+      if (expirations.delete(id)) sauverExpirations();
       if (possedes.delete(id)) { sauverPossedes(); change = true; }
       if (verifies.delete(id)) sauverVerifies();
       if (provisoires.delete(id)) sauverProvisoires();
@@ -268,10 +328,10 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     }
     if (v === 'injoignable') {
       // hors ligne : un définitif déjà vérifié une fois reste possédé ; rien d'autre n'est accordé
-      if (info.type === 'definitif' && (verifies.has(id) || sansVerification || provisoires.has(id)) && !possedes.has(id)) { possedes.add(id); sauverPossedes(); signaler(); }
+      if (durable(id) && (verifies.has(id) || sansVerification || provisoires.has(id)) && !possedes.has(id)) { possedes.add(id); sauverPossedes(); signaler(); }
       if (direct && o.provisoireSiInjoignable) {
         // repli demandé par le jeu : débloqué tout de suite, vérifié plus tard (définitif) ou livré tel quel (pièces)
-        if (info.type === 'definitif') {
+        if (durable(id)) {
           if (!verifies.has(id) && !provisoires.has(id)) { provisoires.add(id); sauverProvisoires(); }
           if (!possedes.has(id)) { possedes.add(id); sauverPossedes(); }
           if (restaurations > 0) accordesPendant.add(id);
@@ -279,12 +339,12 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
         signaler();
         return 'achete';
       }
-      return info.type === 'definitif' && possedes.has(id) ? 'achete' : 'attente';
+      return durable(id) && possedes.has(id) ? 'achete' : 'attente';
     }
     if (verifier) noterSansVerification(v === 'non-configure');
-    if (v === 'ok' && info.type === 'definitif' && !verifies.has(id)) { verifies.add(id); sauverVerifies(); }
+    if (v === 'ok' && durable(id) && !verifies.has(id)) { verifies.add(id); sauverVerifies(); }
     if (provisoires.delete(id)) sauverProvisoires();
-    if (info.type === 'definitif' && !possedes.has(id)) { possedes.add(id); sauverPossedes(); }
+    if (durable(id) && !possedes.has(id)) { possedes.add(id); sauverPossedes(); }
     if (restaurations > 0) accordesPendant.add(id);
     await livrer(id, a.jeton);
     signaler();
@@ -294,22 +354,29 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
   async function restaurer() {
     if (!natif) return;
     let liste: AchatNatif[];
+    let abonnementsLus = false;
     restaurations++;
     try {
-      try { liste = (await natif.achats({ consommables: CONSOMMABLES })).achats; } catch { return; /* Google Play injoignable : on garde l'état connu */ }
+      try {
+        const r = await natif.achats(ABONNEMENTS.length ? { consommables: CONSOMMABLES, abonnements: ABONNEMENTS } : { consommables: CONSOMMABLES });
+        liste = r.achats;
+        abonnementsLus = r.abonnementsLus === true;
+      } catch { return; /* Google Play injoignable : on garde l'état connu */ }
       if (!Array.isArray(liste)) return;
-      await restaurerListe(liste);
+      await restaurerListe(liste, abonnementsLus);
     } finally { if (--restaurations === 0) accordesPendant.clear(); }
   }
 
-  async function restaurerListe(liste: AchatNatif[]) {
+  async function restaurerListe(liste: AchatNatif[], abonnementsLus: boolean) {
     const payes = new Set(liste.filter(a => a.etat === 'achete').map(a => a.produit));
-    // remboursé ou annulé : le produit définitif disparaît de la liste de Google
+    // remboursé ou annulé : le produit définitif disparaît de la liste de Google ; un abonnement expiré aussi, mais
+    // seulement si le plugin a pu lire les abonnements (sinon on garde l'état connu)
+    const retire = (id: ProduitId) => !payes.has(id) && !accordesPendant.has(id) && (PRODUITS[id].type !== 'abonnement' || abonnementsLus);
     let change = false;
-    for (const id of [...possedes]) if (!payes.has(id) && !accordesPendant.has(id)) { possedes.delete(id); change = true; }
+    for (const id of [...possedes]) if (retire(id)) { possedes.delete(id); change = true; if (expirations.delete(id)) sauverExpirations(); }
     if (change) sauverPossedes();
-    for (const id of [...verifies]) if (!payes.has(id) && !accordesPendant.has(id)) { verifies.delete(id); sauverVerifies(); }
-    for (const id of [...provisoires]) if (!payes.has(id) && !accordesPendant.has(id)) { provisoires.delete(id); sauverProvisoires(); }
+    for (const id of [...verifies]) if (retire(id)) { verifies.delete(id); sauverVerifies(); }
+    for (const id of [...provisoires]) if (retire(id)) { provisoires.delete(id); sauverProvisoires(); }
     for (const a of liste) await traiter(a);
     signaler();
   }
@@ -321,17 +388,29 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       return;
     }
     if (!natif) return;
-    try {
-      const { produits } = await natif.details({ produits: IDS, consommables: CONSOMMABLES });
-      for (const p of produits) {
-        if (!estProduit(p.produit)) continue;
+    const noterPrix = (produits: { produit: string; prix?: string; montant?: number; devise?: string }[]) => {
+      for (const p of produits ?? []) {
+        if (!p || !estProduit(p.produit)) continue;
         if (p.prix) prixConnus.set(p.produit, p.prix);
         if (typeof p.montant === 'number' && Number.isFinite(p.montant) && p.montant > 0 && typeof p.devise === 'string' && p.devise)
           tarifs.set(p.produit, { prix: Math.round(p.montant * 100) / 100, devise: p.devise.toUpperCase().slice(0, 3) });
       }
-    } catch { /* produits pas encore actifs dans la Play Console, ou hors ligne */ }
+    };
+    if (PONCTUELS.length) {
+      try { noterPrix((await natif.details({ produits: PONCTUELS, consommables: CONSOMMABLES })).produits); } catch { /* produits pas encore actifs dans la Play Console, ou hors ligne */ }
+    }
+    if (ABONNEMENTS.length) {
+      try { noterPrix((await natif.details({ abonnements: ABONNEMENTS })).produits); } catch { /* abonnements pas encore actifs, ou plugin sans abonnements */ }
+    }
     try { await natif.addListener('achatMisAJour', a => { void traiter(a); }); } catch { /* */ }
     await restaurer();
+  }
+
+  /** Livre les achats en attente d'un écouteur (pièces ou services) qui vient d'arriver. */
+  function relivrer(choisir: (id: ProduitId) => boolean) {
+    const prets = enAttente.filter(a => choisir(a.id));
+    for (const a of prets) enAttente.splice(enAttente.indexOf(a), 1);
+    for (const a of prets) void livrer(a.id, a.jeton).then(signaler);
   }
 
   return {
@@ -342,20 +421,23 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
       init ??= initialiser();
       return init;
     },
-    possede: id => PRODUITS[id]?.type === 'definitif' && possedes.has(id),
+    possede: id => !!PRODUITS[id] && actif(id),
     prix: id => prixConnus.get(id) ?? null,
     tarif: id => tarifs.get(id) ?? {},
     async acheter(id) {
       const info = PRODUITS[id];
       if (!info || !dispo) return 'erreur';
-      if (info.type === 'definitif' && possedes.has(id)) return 'deja';
+      if (durable(id) && actif(id)) return 'deja';
       if (test) {
         await new Promise(r => setTimeout(r, o.delaiTestMs ?? 400));
         await traiter({ produit: id, jeton: `test-${Date.now()}-${Math.random().toString(36).slice(2)}`, etat: 'achete' });
         return 'achete';
       }
       let r: Awaited<ReturnType<PluginAchats['acheter']>>;
-      try { r = await natif!.acheter({ produit: id, consommable: info.type === 'consommable' }); } catch { return 'erreur'; }
+      const demande: Parameters<PluginAchats['acheter']>[0] = info.type === 'abonnement'
+        ? { produit: id, consommable: false, abonnement: true, ...(info.plan ? { plan: info.plan } : {}), ...(info.offre ? { offre: info.offre } : {}) }
+        : { produit: id, consommable: info.type === 'consommable' };
+      try { r = await natif!.acheter(demande); } catch { return 'erreur'; }
       if (r.etat === 'achete' && r.jeton) {
         const t = await traiter({ produit: r.produit || id, jeton: r.jeton, etat: 'achete' }, true);
         return t === 'achete' ? 'achete' : t === 'refuse' ? 'erreur' : 'en-attente';
@@ -371,10 +453,15 @@ export function creerBoutique<P extends string>(o: OptionsBoutique<P>): Boutique
     surAchats(f) { ecouteurs.add(f); return () => { ecouteurs.delete(f); }; },
     surPieces(f) {
       ecouteursPieces.add(f);
-      for (const a of enAttente.splice(0)) void livrer(a.id, a.jeton).then(signaler);
+      relivrer(id => !!PRODUITS[id].pieces);
       return () => { ecouteursPieces.delete(f); };
     },
-    avantage(a: string) { return IDS.some(id => PRODUITS[id].type === 'definitif' && !!PRODUITS[id].avantages?.includes(a) && possedes.has(id)); },
+    surAchat(f) {
+      ecouteursAchat.add(f);
+      relivrer(id => !PRODUITS[id].pieces);
+      return () => { ecouteursAchat.delete(f); };
+    },
+    avantage(a: string) { return IDS.some(id => !!PRODUITS[id].avantages?.includes(a) && actif(id)); },
   };
 }
 
@@ -391,14 +478,22 @@ export interface TransactionNP {
   purchaseState?: string;
   [champ: string]: unknown;
 }
-/** Produit du plugin @capgo/native-purchases (champs utilisés). */
-export interface ProduitNP { identifier: string; priceString?: string; price?: number; currencyCode?: string }
+/**
+ * Produit du plugin @capgo/native-purchases (champs utilisés). Abonnement Android : une entrée par offre,
+ * `identifier` = forfait de base (base plan), `planIdentifier` = identifiant de l'abonnement, `offerId` null pour
+ * l'offre de base, `offerToken` à passer à purchaseProduct.
+ */
+export interface ProduitNP {
+  identifier: string; priceString?: string; price?: number; currencyCode?: string;
+  planIdentifier?: string; offerToken?: string; offerId?: string | null;
+}
 /** Partie de NativePurchasesPlugin utilisée par l'adaptateur. */
 export interface PluginNativePurchases {
   getProducts(o: { productIdentifiers: string[]; productType?: never }): Promise<{ products: ProduitNP[] }>;
   getPurchases(o?: { productType?: never }): Promise<{ purchases: TransactionNP[] }>;
   purchaseProduct(o: {
     productIdentifier: string; productType?: never; appAccountToken?: string; isConsumable?: boolean; autoAcknowledgePurchases?: boolean;
+    planIdentifier?: string; offerToken?: string;
   }): Promise<TransactionNP>;
   consumePurchase(o: { purchaseToken: string }): Promise<void>;
   addListener(e: 'transactionUpdated', f: (t: TransactionNP) => void): Promise<{ remove(): Promise<void> }>;
@@ -421,6 +516,7 @@ export interface OptionsNativePurchases {
 
 const etatNP = (t: TransactionNP): 'achete' | 'en-attente' => (!t.purchaseState || t.purchaseState === '1' ? 'achete' : 'en-attente');
 const INAPP = 'inapp' as never;
+const SUBS = 'subs' as never;
 
 /**
  * PluginAchats fait du plugin @capgo/native-purchases. `charger` rend le plugin (import dynamique, configure,
@@ -441,29 +537,56 @@ export function pluginNativePurchases(
   const versAchat = (t: TransactionNP): AchatNatif | null =>
     t && typeof t.productIdentifier === 'string' && typeof t.purchaseToken === 'string' && t.purchaseToken
       ? { produit: t.productIdentifier, jeton: t.purchaseToken, etat: etatNP(t) } : null;
+  const decrire = (x: ProduitNP, produit: string) => ({
+    produit,
+    ...(x.priceString ? { prix: x.priceString } : {}),
+    ...(typeof x.price === 'number' ? { montant: x.price } : {}),
+    ...(x.currencyCode ? { devise: x.currencyCode } : {}),
+  });
+  /** Offre d'abonnement choisie : celle du forfait `plan` (sinon de tous), offre `offre` (sinon l'offre de base). */
+  const offreAbonnement = (liste: ProduitNP[], produit: string, plan?: string, offre?: string): ProduitNP | undefined => {
+    const du = liste.filter(x => x && (x.planIdentifier ?? produit) === produit && (!plan || x.identifier === plan));
+    return offre ? du.find(x => x.offerId === offre) : du.find(x => !x.offerId) ?? du[0];
+  };
   return {
-    async details({ produits }) {
-      const { products } = await (await plugin()).getProducts({ productIdentifiers: produits, productType: INAPP });
-      return {
-        produits: (products ?? []).filter(x => x && typeof x.identifier === 'string').map(x => ({
-          produit: x.identifier,
-          ...(x.priceString ? { prix: x.priceString } : {}),
-          ...(typeof x.price === 'number' ? { montant: x.price } : {}),
-          ...(x.currencyCode ? { devise: x.currencyCode } : {}),
-        })),
-      };
+    async details({ produits, abonnements }) {
+      const x = await plugin();
+      if (abonnements?.length) {
+        const { products } = await x.getProducts({ productIdentifiers: abonnements, productType: SUBS });
+        const liste = (products ?? []).filter(p => p && typeof p.identifier === 'string');
+        // une entrée par offre : on décrit l'offre de base de chaque abonnement (prix récurrent)
+        return { produits: abonnements.map(id => { const p = offreAbonnement(liste, id); return p ? decrire(p, id) : null; }).filter(p => !!p) };
+      }
+      const { products } = await x.getProducts({ productIdentifiers: produits ?? [], productType: INAPP });
+      return { produits: (products ?? []).filter(p => p && typeof p.identifier === 'string').map(p => decrire(p, p.identifier)) };
     },
-    async achats() {
-      const { purchases } = await (await plugin()).getPurchases({ productType: INAPP });
-      return { achats: (purchases ?? []).map(versAchat).filter((a): a is AchatNatif => !!a) };
+    async achats({ abonnements } = {}) {
+      const x = await plugin();
+      const { purchases } = await x.getPurchases({ productType: INAPP });
+      const achats = (purchases ?? []).map(versAchat).filter((a): a is AchatNatif => !!a);
+      if (!abonnements?.length) return { achats };
+      try {
+        const { purchases: abos } = await x.getPurchases({ productType: SUBS });
+        for (const t of abos ?? []) { const a = versAchat(t); if (a) achats.push({ ...a, abonnement: true }); }
+        return { achats, abonnementsLus: true };
+      } catch { return { achats, abonnementsLus: false }; }
     },
-    async acheter({ produit, consommable }) {
+    async acheter({ produit, consommable, abonnement, plan, offre }) {
       const x = await plugin();
       const compte = o.compteApp ? await o.compteApp() : null;
       try {
+        let abo: { planIdentifier?: string; offerToken?: string } | null = null;
+        if (abonnement) {
+          // Android exige le forfait de base (ou le jeton de l'offre), lu dans la même requête que l'achat
+          const { products } = await x.getProducts({ productIdentifiers: [produit], productType: SUBS });
+          const p = offreAbonnement(products ?? [], produit, plan, offre);
+          if (!p && !plan) return { etat: 'erreur' };
+          abo = { planIdentifier: p?.identifier ?? plan, ...(p?.offerToken ? { offerToken: p.offerToken } : {}) };
+        }
         const t = await x.purchaseProduct({
-          productIdentifier: produit, productType: INAPP, isConsumable: false,
+          productIdentifier: produit, productType: abo ? SUBS : INAPP, isConsumable: false,
           autoAcknowledgePurchases: !consommable && o.confirmationAppareil !== false,
+          ...(abo ?? {}),
           ...(compte ? { appAccountToken: compte } : {}),
         });
         const a = versAchat(t);

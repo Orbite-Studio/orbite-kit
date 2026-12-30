@@ -102,7 +102,31 @@ export interface OptionsMesure {
    *  Sans `acquisition` rendue, le joueur compte comme d'avant la mesure (source « inconnue »). Les champs de
    *  l'ancien état restent gardés tels quels à côté. */
   convertir?: (ancien: Record<string, unknown>) => Partial<EtatMesure> | null;
+  /** Retouche UNE fois un état déjà enregistré, même au format du kit (Survivors : ancien champ `acq` → `acquisition` ;
+   *  Baragouin : champ `origine`). Reçoit une copie de tout l'état (champs du kit et du jeu, après `convertir`) et rend
+   *  l'état complet à garder (premier numérique et jours en tableau, sinon ignoré), ou null pour ne rien changer.
+   *  Faite au plus une fois par `versionMigration` : le numéro est gardé dans l'état (champ `migration`). Un joueur
+   *  neuf n'a rien à reprendre : il est marqué sans appel. Une erreur compte comme faite (état laissé tel quel). */
+  migrer?: (etat: EtatMesure & Record<string, unknown>) => (EtatMesure & Record<string, unknown>) | null;
+  /** Numéro de la migration (1 par défaut) : l'augmenter pour en faire une nouvelle sur les états déjà migrés. */
+  versionMigration?: number;
+  /** Ancien refus rangé dans la clé de l'ÉTAT elle-même (Orbitum avant le 04/12/2026 : orbitum.mesure = '0', '1' sinon).
+   *  Une valeur qui n'est pas un objet JSON sous `cle` est lue comme l'ancien réglage : reprise une fois dans cleEnvoi
+   *  (si cleEnvoi est vide), puis effacée ; l'état repart de zéro. Vrai : « coupée » selon ancienneValeurCoupee ;
+   *  texte ou fonction : sa propre règle (Orbitum : v => v === '0'). Absent : comme avant (valeur écrasée). */
+  ancienRefusDansEtat?: boolean | string | ((v: string) => boolean);
 }
+
+/** Vrai si `ancien` veut dire « mesure coupée » selon `v` (texte exact ou fonction ; « oui » par défaut). */
+function valeurCoupee(ancien: string, v: string | ((v: string) => boolean) | undefined): boolean {
+  try { return typeof v === 'function' ? v(ancien) === true : ancien === (v ?? 'oui'); } catch { return false; }
+}
+
+function estObjetJson(brut: string): boolean {
+  try { const v: unknown = JSON.parse(brut); return !!v && typeof v === 'object'; } catch { return false; }
+}
+
+const CHAMPS_KIT = ['premier', 'jours', 'parties', 'etapes', 'enCours', 'signales', 'acquisition'] as const;
 
 export class Mesure {
   private etat: EtatMesure;
@@ -163,7 +187,8 @@ export class Mesure {
         }
         // première ouverture : l'acquisition est calculée ici, une seule fois
         : { premier: j, jours: [], parties: {}, signales: [], acquisition: calculerAcquisition(this.lireContexte()) };
-    if (converti) this.sauver();
+    const migre = this.migrerUneFois(!!e && typeof e === 'object' && (auFormat || !!converti));
+    if (converti || migre) this.sauver();
     this.cleAttente = `${this.cle}.attente`;
     const retenus = this.lireAttente();
     // Premier lancement de l'appli Android : les événements attendent l'Install Referrer (attendreReferrer), pour
@@ -186,6 +211,37 @@ export class Mesure {
       const r = this.o.convertir(e);
       return r && typeof r === 'object' ? r : null;
     } catch { return null; }
+  }
+
+  /** migrer : appliquée si l'état gardé n'a pas encore ce numéro de migration. Rend vrai s'il faut sauver. */
+  private migrerUneFois(existant: boolean): boolean {
+    const migrer = this.o.migrer;
+    if (!migrer) return false;
+    const version = this.o.versionMigration ?? 1;
+    const faite = typeof this.autres.migration === 'number' ? this.autres.migration : 0;
+    if (faite >= version) return false;
+    if (existant) {
+      try {
+        const copie = JSON.parse(JSON.stringify({ ...this.autres, ...this.etat })) as EtatMesure & Record<string, unknown>;
+        const r = migrer(copie);
+        if (r && typeof r === 'object' && typeof r.premier === 'number' && Array.isArray(r.jours)) {
+          const reste: Record<string, unknown> = { ...r };
+          for (const c of CHAMPS_KIT) delete reste[c];
+          for (const champ of Object.keys(this.o.reprendre ?? {})) delete reste[champ];
+          this.etat = {
+            premier: r.premier, jours: r.jours,
+            parties: r.parties && typeof r.parties === 'object' ? r.parties : {},
+            etapes: r.etapes && typeof r.etapes === 'object' ? r.etapes : {},
+            signales: Array.isArray(r.signales) ? r.signales : [],
+            ...(r.enCours ? { enCours: r.enCours } : {}),
+            ...(r.acquisition ? { acquisition: r.acquisition } : {}),
+          };
+          this.autres = reste;
+        }
+      } catch { /* migration illisible : état laissé tel quel, comptée comme faite */ }
+    }
+    this.autres.migration = version;
+    return true;
   }
 
   /** Clé des événements retenus pendant l'attente de l'Install Referrer. */
@@ -527,17 +583,25 @@ export interface Envoi {
  * Envoi au collecteur : CustomEvent « orbite-mesure » sur window, puis sendBeacon vers COLLECTE dans les builds (site et
  * app Android), ou vers VITE_MESURE_URL si elle est donnée ; jamais si le joueur a coupé la mesure.
  */
-export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cleEnvoi' | 'ancienneCleCoupee' | 'ancienneValeurCoupee' | 'active' | 'plateforme'>): Envoi {
+export function creerEnvoi(o: Pick<OptionsMesure, 'jeu' | 'env' | 'stockage' | 'cle' | 'cleEnvoi' | 'ancienneCleCoupee' | 'ancienneValeurCoupee' | 'ancienRefusDansEtat' | 'active' | 'plateforme'>): Envoi {
   const ls = o.stockage ?? store;
   const CLE_ENVOI = o.cleEnvoi ?? `${o.jeu}.mesureEnvoi`;
   if (o.ancienneCleCoupee) {
     const ancien = ls.get(o.ancienneCleCoupee);
     if (ancien !== null) {
-      const v = o.ancienneValeurCoupee ?? 'oui';
-      let coupee = false;
-      try { coupee = typeof v === 'function' ? v(ancien) === true : ancien === v; } catch { /* illisible : mesure laissée active */ }
-      if (ls.get(CLE_ENVOI) === null) ls.set(CLE_ENVOI, coupee ? 'non' : 'oui');
+      // illisible (la fonction lève) : mesure laissée active
+      if (ls.get(CLE_ENVOI) === null) ls.set(CLE_ENVOI, valeurCoupee(ancien, o.ancienneValeurCoupee) ? 'non' : 'oui');
       ls.remove(o.ancienneCleCoupee);
+    }
+  }
+  // ancien refus rangé dans la clé de l'état (après ancienneCleCoupee : un réglage plus récent l'emporte)
+  const cleEtat = o.cle ?? `${o.jeu}.mesure`;
+  if (o.ancienRefusDansEtat && cleEtat !== CLE_ENVOI) {
+    const ancien = ls.get(cleEtat);
+    if (ancien !== null && !estObjetJson(ancien)) {
+      const regle = o.ancienRefusDansEtat === true ? o.ancienneValeurCoupee : o.ancienRefusDansEtat;
+      if (ls.get(CLE_ENVOI) === null) ls.set(CLE_ENVOI, valeurCoupee(ancien, regle) ? 'non' : 'oui');
+      ls.remove(cleEtat);
     }
   }
   let actif = ls.get(CLE_ENVOI) !== 'non';
