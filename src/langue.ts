@@ -48,7 +48,7 @@ export type Traduction<D> = {
       : // texte à variables (aucun argument, ou un seul objet : (p: { n: number }) => …) : n'importe quel Texte, comme en
         // 0.8.0 ; arguments positionnels ((n: number, total: number) => …) : mêmes arguments que la référence
         D[K] extends (...a: infer A) => string
-        ? A extends [] | [object] | [object?] | [unknown?] ? Texte : D[K]
+        ? A extends [] | [object] | [object?] ? Texte : D[K]
         : Texte;
 };
 

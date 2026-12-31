@@ -196,5 +196,9 @@ describe('langue 0.8.2 : traductions typées comme en 0.8.0 (Teinte)', () => {
     const i = cl082({ langues: ['fr', 'en'], reference: 'fr', textes: fr, traductions: { en }, navigateur: ['en'], document: null });
     expect(i.t('jouer', { n: 3 })).toBe('Play 3');
     expect(i.texte('etape')(1, 2)).toBe('1 of 2');
+    // un seul argument positionnel (Baragouin) : la traduction garde le même type
+    const fr2 = { vies: (n: number) => `${n} vies` };
+    // @ts-expect-error argument texte au lieu d'un nombre
+    cl082({ langues: ['fr', 'en'], reference: 'fr', textes: fr2, traductions: { en: { vies: (n: string) => n } }, document: null });
   });
 });
