@@ -192,7 +192,12 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
-## 0.8.0 → version suivante (en préparation, pas encore publiée)
+## 0.8.0 → 0.8.1
+
+Compatible : rien à changer dans un jeu qui ne prend pas les nouvelles options. Dépendance :
+`"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.8.1/orbite-kit-0.8.1.tgz"`.
+Seul changement de comportement : un jour antérieur au dernier ne donne plus de cadeau (horloge reculée).
+
 
 - **quotidien, horloge reculée** : un jour antérieur au dernier jour de connexion ne donne plus de cadeau et ne
   remet pas la série à zéro (état rendu tel quel), comme Guinguelune. Avant, Interligne, Écluse et les autres copies
