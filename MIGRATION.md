@@ -217,6 +217,8 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
   l'historique du navigateur hors Capacitor : une entrée par couche empilée (pushState), popstate ferme la plus récente,
   une entrée gardée à la racine laisse surRacine traiter le retour (« Quitter ? ») ; sinon la TWA se ferme. Échap
   (`clavier`) suit le même chemin. Ne pas l'activer dans un jeu qui gère déjà son propre historique (routes, #).
+- **tuto** : `bulle({ x, y }, o)` montre un point de l'écran (objet dessiné dans un canvas : Tuileau), comme un
+  élément de 40 px centré dessus (`largeur`, `hauteur` pour changer) ; un DOMRect marche aussi. Pas de classe cible.
 
 ## 0.7.3 → 0.8.0
 

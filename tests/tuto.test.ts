@@ -77,3 +77,21 @@ describe('tuto', () => {
     }
   });
 });
+
+describe('bulle sur un point (Tuileau)', () => {
+  it('point du canvas : même placement qu\'un élément de 40 px centré dessus, sans classe cible', () => {
+    const f = { innerWidth: 400, innerHeight: 800 };
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    el.getBoundingClientRect = () => ({ left: 100, top: 500, width: 40, height: 40, right: 140, bottom: 540, x: 100, y: 500, toJSON: () => ({}) });
+    const fermerA = bulle(el, { titre: 'A', texte: 'a', fenetre: f });
+    const a = document.querySelector<HTMLElement>('.bulle-tuto')!;
+    const pos = [a.style.left, a.style.top, a.className];
+    fermerA();
+    const fermerB = bulle({ x: 120, y: 520 }, { titre: 'B', texte: 'b', fenetre: f });
+    const b = document.querySelector<HTMLElement>('.bulle-tuto:not(.part)')!;
+    expect([b.style.left, b.style.top, b.className]).toEqual(pos);
+    expect(document.querySelector('.cible-tuto')).toBeNull();
+    fermerB();
+  });
+});

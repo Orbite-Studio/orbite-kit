@@ -70,8 +70,24 @@ export interface OptionsBulle {
  * la fois (la précédente de même classe est retirée). Elle reçoit 'part' en se fermant, puis disparaît 250 ms après.
  * Rend la fonction qui la ferme.
  */
-export function bulle(cible: HTMLElement, o: OptionsBulle): () => void {
-  const doc = o.document ?? cible.ownerDocument ?? (globalThis.document as Document | undefined);
+/** Ce que montre une bulle : un élément, ou un point / un rectangle de l'écran (objet dessiné dans un canvas : Tuileau). */
+export type CibleBulle = HTMLElement | { x: number; y: number; largeur?: number; hauteur?: number } | DOMRectReadOnly;
+
+const estElement = (c: CibleBulle): c is HTMLElement => typeof (c as HTMLElement).getBoundingClientRect === 'function';
+
+/** Rectangle de la cible ; un point devient un carré de 40 px centré dessus. */
+function rectangle(c: CibleBulle): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+  if (estElement(c)) return c.getBoundingClientRect();
+  if ('width' in c && 'left' in c) return c;
+  const p = c as { x: number; y: number; largeur?: number; hauteur?: number };
+  const w = p.largeur ?? 40, h = p.hauteur ?? 40;
+  return { left: p.x - w / 2, top: p.y - h / 2, right: p.x + w / 2, bottom: p.y + h / 2, width: w, height: h };
+}
+
+/** `cible` : élément, ou point { x, y } (coordonnées de l'écran) / DOMRect, sans classe cible (classeCible ignorée). */
+export function bulle(cible: CibleBulle, o: OptionsBulle): () => void {
+  const el = estElement(cible) ? cible : null;
+  const doc = o.document ?? el?.ownerDocument ?? (globalThis.document as Document | undefined);
   const fen = o.fenetre ?? (doc?.defaultView as { innerWidth: number; innerHeight: number } | null) ?? { innerWidth: 360, innerHeight: 640 };
   const classe = o.classe ?? 'bulle-tuto';
   const classeCible = o.classeCible === undefined ? 'cible-tuto' : o.classeCible;
@@ -93,7 +109,7 @@ export function bulle(cible: HTMLElement, o: OptionsBulle): () => void {
     b.appendChild(t);
     doc.body.appendChild(b);
 
-    const r = cible.getBoundingClientRect();
+    const r = rectangle(cible);
     const bw = Math.min(o.largeurMax ?? 300, fen.innerWidth - 24);
     b.style.position = 'fixed';
     b.style.width = `${bw}px`;
@@ -107,7 +123,7 @@ export function bulle(cible: HTMLElement, o: OptionsBulle): () => void {
     if (r.top - h - 14 > 8 && r.top < fen.innerHeight) { b.style.top = `${borne(r.top - h - 14)}px`; b.classList.add('dessus'); }
     else if (r.bottom + 14 + h < fen.innerHeight - 8 && r.bottom > 0) { b.style.top = `${borne(r.bottom + 14)}px`; b.classList.add('dessous'); }
     else b.style.top = `${borne(r.top + r.height / 2 - h / 2)}px`;
-    if (classeCible) cible.classList.add(classeCible);
+    if (classeCible) el?.classList.add(classeCible);
 
     const minuteries: ReturnType<typeof setTimeout>[] = [];
     const clore = (silence: boolean) => {
@@ -116,7 +132,7 @@ export function bulle(cible: HTMLElement, o: OptionsBulle): () => void {
       minuteries.forEach(clearTimeout);
       doc.removeEventListener('pointerdown', fermer, true);
       try {
-        if (classeCible) cible.classList.remove(classeCible);
+        if (classeCible) el?.classList.remove(classeCible);
         if (silence) b.remove();
         else { b.classList.add('part'); setTimeout(() => b.remove(), 250); }
       } catch { /* */ }
