@@ -108,6 +108,13 @@ export function detecterPlateforme(url: string = location.href, build: string | 
   return dansCapacitor() ? 'admob' : 'aucune';
 }
 
+/** Développement seulement : ?pub=simulee ou ?plateforme=simulee remplace la régie par la régie simulée
+ *  (adaptateurs/simulee.ts). Jamais en production. */
+export function pubSimuleeDemandee(url: string = globalThis.location?.href ?? 'http://localhost/', dev: boolean = enDeveloppement()): boolean {
+  if (!dev) return false;
+  try { const q = new URL(url).searchParams; return q.get('pub') === 'simulee' || q.get('plateforme') === 'simulee'; } catch { return false; }
+}
+
 type Env = Record<string, string | undefined>;
 async function fabriqueParDefaut(p: Plateforme, env: Env, admob: OptionsAdMob = {}): Promise<Adaptateur> {
   // Import dynamique : seul le SDK de la plateforme réelle est inclus dans la page.
@@ -140,11 +147,16 @@ export async function initPub(o: OptionsPub): Promise<Pub> {
   const log = o.journal ?? (() => {});
   const reglage = borner(REGLAGES[o.profil], o.ajustements);
   const env = (o.env ?? (import.meta as { env?: Record<string, string | undefined> }).env ?? {}) as Env;
-  const plateforme = o.profil === 'enfants' ? 'aucune' : (o.plateforme ?? detecterPlateforme(globalThis.location?.href ?? 'http://localhost/', env.VITE_PLATEFORME, env.DEV !== undefined ? !!env.DEV : enDeveloppement()));
+  const dev = env.DEV !== undefined ? !!env.DEV : enDeveloppement();
+  const url = globalThis.location?.href ?? 'http://localhost/';
+  const plateforme = o.profil === 'enfants' ? 'aucune' : (o.plateforme ?? detecterPlateforme(url, env.VITE_PLATEFORME, dev));
+  // jamais pour un jeu enfants ; importée à la demande (jamais chargée en production)
+  const simulee = o.profil !== 'enfants' && pubSimuleeDemandee(url, dev);
 
   let ad: Adaptateur;
   try {
-    ad = await (o.fabrique ?? ((p: Plateforme) => fabriqueParDefaut(p, env, o.admob)))(plateforme);
+    ad = simulee ? (await import('./adaptateurs/simulee.js')).simulee()
+      : await (o.fabrique ?? ((p: Plateforme) => fabriqueParDefaut(p, env, o.admob)))(plateforme);
     // une régie qui ne répond jamais ne bloque pas le démarrage du jeu (pas de délai pour AdMob : le formulaire de
     // consentement attend le joueur)
     const delaiInit = o.delaiInitMs ?? (ad.nom === 'admob' ? 0 : 15_000);

@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bulle, creerTuto } from '../src/tuto';
+import { creerStockage } from '../src/stockage';
+import { fauxStorage } from './faux';
+
+afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ''; });
+
+describe('tuto', () => {
+  it('vu, marquer, aMontrer une seule fois, oublier', () => {
+    const f = fauxStorage();
+    const t = creerTuto({ cle: 'j.vus', stockage: creerStockage(() => f) });
+    expect(t.vu('aide')).toBe(false);
+    expect(t.aMontrer('aide')).toBe(true);
+    expect(t.aMontrer('aide')).toBe(false);
+    t.marquer('bonus'); t.marquer('bonus');
+    expect(t.vus()).toEqual(['aide', 'bonus']);
+    expect(f.m.get('j.vus')).toBe('["aide","bonus"]');
+    t.oublier('aide');
+    expect(t.vus()).toEqual(['bonus']);
+    t.oublier();
+    expect(t.vus()).toEqual([]);
+  });
+
+  it('liste abîmée ignorée ; état du jeu', () => {
+    const f = fauxStorage(new Map([['k', '{"x":1}']]));
+    expect(creerTuto({ cle: 'k', stockage: creerStockage(() => f) }).vus()).toEqual([]);
+    const profil = { vus: ['rappel', 3 as unknown as string] };
+    const t = creerTuto({ cle: '', etatJeu: { lire: () => profil.vus, ecrire: (v) => { profil.vus = v; } } });
+    expect(t.vu('rappel')).toBe(true);
+    t.marquer('regle');
+    expect(profil.vus).toEqual(['rappel', 'regle']);
+  });
+
+  it('bulle : texte, position, fermeture au toucher et au délai', () => {
+    vi.useFakeTimers();
+    const cible = document.createElement('button');
+    document.body.appendChild(cible);
+    cible.getBoundingClientRect = () => ({ left: 100, top: 500, width: 40, height: 40, right: 140, bottom: 540, x: 100, y: 500, toJSON: () => ({}) });
+    const fin = vi.fn();
+    bulle(cible, { titre: 'Aide', texte: '<b>x</b>', surFermeture: fin, fenetre: { innerWidth: 400, innerHeight: 800 } });
+    const b = document.querySelector<HTMLElement>('.bulle-tuto')!;
+    expect(b.querySelector('strong')!.textContent).toBe('Aide');
+    expect(b.querySelector('span')!.textContent).toBe('<b>x</b>');
+    expect(b.classList.contains('dessus')).toBe(true);
+    expect(b.style.left).toBe('12px');
+    expect(cible.classList.contains('cible-tuto')).toBe(true);
+    document.dispatchEvent(new Event('pointerdown'));
+    expect(fin).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(400);
+    document.dispatchEvent(new Event('pointerdown'));
+    expect(fin).toHaveBeenCalledTimes(1);
+    expect(cible.classList.contains('cible-tuto')).toBe(false);
+    vi.advanceTimersByTime(300);
+    expect(document.querySelector('.bulle-tuto')).toBeNull();
+
+    const fermer = bulle(cible, { texte: 'a', dureeMs: 1000, surFermeture: fin });
+    bulle(cible, { texte: 'b', dureeMs: 0, fermerAuToucher: false });
+    expect(document.querySelectorAll('.bulle-tuto').length).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(fin).toHaveBeenCalledTimes(2);
+    fermer();
+    expect(fin).toHaveBeenCalledTimes(2);
+  });
+});

@@ -192,6 +192,33 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
+## 0.7.3 → version suivante (en préparation, pas encore publiée)
+
+Compatible : douze briques nouvelles (voir le README, « Briques des jeux »), rien d'existant ne change, sauf la régie
+simulée de pub en développement (`?pub=simulee`). Pour chaque jeu, remplacer sa copie locale par la brique :
+
+- `src/code-acces.ts` → `orbite-kit/examen` (`creerCodeAcces({ jeu, secours: [empreinte embarquée] })`). Le site
+  décide dès qu'il répond (un 4xx refuse même un code embarqué) ; l'empreinte embarquée ne sert que hors ligne.
+  `essayer` rend aussi `'trop'` (429, trop d'essais) : afficher « réessayez dans une minute ».
+- Bouton retour : `ecouterRetour({ charger: pluginDe(() => import('@capacitor/app'), 'App') })`, `empiler(fermer)` à
+  l'ouverture de chaque menu ou fenêtre. Sans fenêtre ouverte, l'appli passe en arrière-plan (minimizeApp).
+- Handlers `visibilitychange` → `surArrierePlan({ quitter, revenir, charger })` : sauvegarde, pause, son, mesure.
+- `src/pub-simulee.ts` et la `fabrique` de `?pub=simulee` → à retirer (dans le kit).
+- `src/i18n/` → `orbite-kit/langue` (dictionnaires gardés tels quels ; Cogito : `ajouter` après chargement).
+- `src/audio.ts` / `sfx.ts` → `orbite-kit/son` pour le contexte, les gains et le déblocage ; les sons restent au jeu.
+  Cogito : `cogito.muted='1'` à convertir en « non » une fois.
+- `src/core/evenements.ts` + `src/evenements/index.ts` → `orbite-kit/evenements` ; calendrier.json et evenements.json
+  lus tels quels. Tuileau, Teinte, Mosaïste : `enCours` → `actifs`, `bonusDuJour` → `effetsBonus`, niveaux ouverts
+  par jour → `ouvertes`.
+- `src/core/quotidien.ts` → `orbite-kit/quotidien`, mêmes formes d'état (les joueurs gardent leur série).
+  Frontière : `connexionDepuisCompteur(save.streak)` ; Guinguelune : `connexionDepuisNumero`, `objectifsDepuisMissions` ;
+  Baragouin : `serieDepuisBaragouin`. Un jour antérieur au dernier (horloge reculée) ne change plus rien.
+- Partage (`navigator.share` + presse-papiers) → `partager` ; textes de résultat → `grilleEmoji`, `texteResultat`.
+- Service worker et `beforeinstallprompt` → `enregistrerServiceWorker({ actif: import.meta.env.PROD })`,
+  `creerInstallation()` (à créer tôt, dans main.ts).
+- `reglages.ts`, `toast`, `ui/tuto.ts` (partie « vu une fois »), `rendu/version.ts` → `reglages`, `toast`, `tuto`,
+  `version` (`etatJeu` garde les clés actuelles des réglages et des tutos).
+
 ## 0.7.2 → 0.7.3
 
 Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.3/orbite-kit-0.7.3.tgz"`.

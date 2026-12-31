@@ -1,0 +1,196 @@
+// Cycle de vie de l'application : bouton retour d'Android (pile des fenêtres ouvertes, puis racine) et passage en
+// arrière-plan (web : visibilitychange, pagehide ; Capacitor : appStateChange, pause, resume), dédupliqué.
+//
+// Le kit ne dépend d'aucun plugin : le jeu passe le chargeur de @capacitor/app, par exemple
+//   charger: pluginDe(() => import('@capacitor/app'), 'App')
+// Plugin absent ou page web : le bouton retour garde son comportement par défaut, seuls les événements du navigateur
+// sont écoutés.
+import { estNatif } from './plateforme.js';
+import type { Chargeur } from './natif.js';
+
+/** Abonnement rendu par addListener (PluginListenerHandle de Capacitor). */
+export interface EcouteApp { remove(): Promise<void> }
+
+/** Ce que le kit utilise de @capacitor/app pour le cycle de vie. */
+export interface PluginAppRetour {
+  addListener(e: 'backButton', f: (d: { canGoBack: boolean }) => void): Promise<EcouteApp>;
+  addListener(e: 'appStateChange', f: (s: { isActive: boolean }) => void): Promise<EcouteApp>;
+  addListener(e: 'pause', f: () => void): Promise<EcouteApp>;
+  addListener(e: 'resume', f: () => void): Promise<EcouteApp>;
+  /** Android : met l'app en arrière-plan (comme le bouton d'accueil). */
+  minimizeApp?(): Promise<void>;
+  /** Ferme l'activité : à éviter (Google Play préfère l'arrière-plan). */
+  exitApp?(): Promise<void>;
+}
+
+/** Charge le plugin, emballé : un plugin rendu directement (proxy « thenable » de Capacitor) n'est jamais attendu. */
+async function charger<T>(f: Chargeur<T>): Promise<{ p: T }> {
+  const r = f();
+  return { p: r instanceof Promise ? await r : r };
+}
+
+/** Ajoute une écoute ; si l'arrêt est venu pendant l'installation, elle est retirée aussitôt. */
+function retirable(arrete: () => boolean, ecoutes: EcouteApp[]) {
+  return (h: EcouteApp) => {
+    if (arrete()) void Promise.resolve(h.remove()).catch(() => undefined);
+    else ecoutes.push(h);
+  };
+}
+
+// ———————————————————————————————————————————————————————————— bouton retour
+
+export interface OptionsRetour {
+  /** pluginDe(() => import('@capacitor/app'), 'App') */
+  charger: Chargeur<PluginAppRetour>;
+  /** Application native (par défaut : estNatif). */
+  disponible?: () => boolean;
+  /** Sur le web, la touche Échap fait comme le bouton retour (fenêtres empilées, puis surRacine). */
+  clavier?: boolean;
+  /** Si la WebView a un historique (canGoBack), le retour à la racine revient en arrière dans l'historique. */
+  historique?: boolean;
+}
+
+export interface Retour {
+  /** Déclare une couche ouverte (menu, fenêtre) : le retour appelle `fermer` de la plus récente. Rend son retrait. */
+  empiler(fermer: () => void): () => void;
+  /** Retour sans couche ouverte : rendre true si le jeu l'a traité (« Quitter ? », retour au menu…) ; sinon l'app
+   *  passe en arrière-plan (minimizeApp, à défaut exitApp). Remplace le précédent ; rend de quoi le retirer. */
+  surRacine(f: () => boolean | void): () => void;
+  /** Nombre de couches ouvertes. */
+  readonly profondeur: number;
+  /** Simule un appui (tests, bouton « retour » à l'écran). */
+  retour(): void;
+  /** Arrête l'écoute : le bouton retour reprend son comportement par défaut. */
+  arreter(): void;
+}
+
+/**
+ * Bouton retour d'Android. Dès qu'une écoute existe, Capacitor ne ferme plus l'app : le kit ferme la dernière couche
+ * empilée, sinon demande à surRacine, sinon met l'app en arrière-plan. Sur le web : rien (ou Échap avec `clavier`).
+ */
+export function ecouterRetour(o: OptionsRetour): Retour {
+  const pile: { fermer: () => void }[] = [];
+  let racine: (() => boolean | void) | null = null;
+  let arrete = false;
+  let plugin: PluginAppRetour | null = null;
+  const ecoutes: EcouteApp[] = [];
+  const natif = (o.disponible ?? estNatif)();
+
+  const auFond = () => {
+    if (!plugin) return;
+    try {
+      const p = plugin.minimizeApp ? plugin.minimizeApp() : plugin.exitApp?.();
+      void Promise.resolve(p).catch(() => undefined);
+    } catch { /* plugin sans ces méthodes : rien */ }
+  };
+
+  const appui = (peutRevenir: boolean) => {
+    if (arrete) return;
+    const haut = pile.pop();
+    if (haut) { try { haut.fermer(); } catch { /* la couche est retirée quand même */ } return; }
+    let traite = false;
+    try { traite = racine?.() === true; } catch { traite = false; }
+    if (traite) return;
+    if (o.historique && peutRevenir && typeof history !== 'undefined') { history.back(); return; }
+    if (natif) auFond();
+  };
+
+  let clavier: ((e: KeyboardEvent) => void) | null = null;
+  if (natif) {
+    void (async () => {
+      try {
+        const { p } = await charger(o.charger);
+        if (arrete) return;
+        plugin = p;
+        retirable(() => arrete, ecoutes)(await p.addListener('backButton', (d) => appui(!!d?.canGoBack)));
+      } catch { /* plugin absent : comportement par défaut d'Android */ }
+    })();
+  } else if (o.clavier && typeof addEventListener === 'function') {
+    clavier = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) appui(false); };
+    addEventListener('keydown', clavier);
+  }
+
+  return {
+    empiler(fermer) {
+      const couche = { fermer };
+      pile.push(couche);
+      return () => { const i = pile.indexOf(couche); if (i >= 0) pile.splice(i, 1); };
+    },
+    surRacine(f) {
+      racine = f;
+      return () => { if (racine === f) racine = null; };
+    },
+    get profondeur() { return pile.length; },
+    retour: () => appui(false),
+    arreter() {
+      if (arrete) return;
+      arrete = true;
+      pile.length = 0;
+      racine = null;
+      if (clavier) removeEventListener('keydown', clavier);
+      for (const h of ecoutes.splice(0)) void Promise.resolve(h.remove()).catch(() => undefined);
+    },
+  };
+}
+
+// ———————————————————————————————————————————————————————————— arrière-plan
+
+/** Ce qui a signalé le changement : la page (visibilitychange, pagehide, pageshow) ou l'app (Capacitor). */
+export type CauseCycle = 'visibilite' | 'page' | 'app';
+
+export interface OptionsArrierePlan {
+  /** Le jeu passe en arrière-plan : sauvegarder, mettre en pause, couper le son, prévenir la mesure. Jamais deux fois de suite. */
+  quitter: (cause: CauseCycle) => void;
+  /** Le jeu revient au premier plan (après un quitter seulement). */
+  revenir?: (cause: CauseCycle) => void;
+  /** pluginDe(() => import('@capacitor/app'), 'App') : appStateChange, pause, resume (plus fiables dans la WebView). */
+  charger?: Chargeur<PluginAppRetour>;
+  /** Application native (par défaut : estNatif) ; sinon le plugin n'est pas chargé. */
+  disponible?: () => boolean;
+}
+
+/**
+ * Un seul couple quitter/revenir pour le web et l'application, dédupliqué : visibilitychange, pagehide et
+ * appStateChange arrivent souvent ensemble, le jeu n'en voit qu'un. Rend de quoi arrêter l'écoute.
+ */
+export function surArrierePlan(o: OptionsArrierePlan): () => void {
+  const doc = (globalThis as { document?: Document }).document;
+  let actif = !doc?.hidden;
+  let arrete = false;
+  const ecoutes: EcouteApp[] = [];
+
+  const changer = (visible: boolean, cause: CauseCycle) => {
+    if (arrete || visible === actif) return;
+    actif = visible;
+    try { (visible ? o.revenir : o.quitter)?.(cause); } catch { /* erreur du jeu : l'écoute continue */ }
+  };
+
+  const vis = () => changer(!doc?.hidden, 'visibilite');
+  const cache = () => changer(false, 'page');
+  const montre = () => { if (!doc?.hidden) changer(true, 'page'); };
+  doc?.addEventListener('visibilitychange', vis);
+  const fen = typeof addEventListener === 'function';
+  if (fen) { addEventListener('pagehide', cache); addEventListener('pageshow', montre); }
+
+  if (o.charger && (o.disponible ?? estNatif)()) {
+    const ch = o.charger;
+    void (async () => {
+      try {
+        const { p } = await charger(ch);
+        if (arrete) return;
+        const garder = retirable(() => arrete, ecoutes);
+        garder(await p.addListener('appStateChange', (s) => changer(!!s?.isActive, 'app')));
+        garder(await p.addListener('pause', () => changer(false, 'app')));
+        garder(await p.addListener('resume', () => changer(true, 'app')));
+      } catch { /* plugin absent : événements de la page seulement */ }
+    })();
+  }
+
+  return () => {
+    if (arrete) return;
+    arrete = true;
+    doc?.removeEventListener('visibilitychange', vis);
+    if (fen) { removeEventListener('pagehide', cache); removeEventListener('pageshow', montre); }
+    for (const h of ecoutes.splice(0)) void Promise.resolve(h.remove()).catch(() => undefined);
+  };
+}

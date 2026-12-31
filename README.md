@@ -266,6 +266,31 @@ import { initPub } from 'orbite-kit/pub';
 const pub = await initPub({ jeu: 'tuileau', profil: 'casual', surPause, surReprise, sansPub: () => boutique.avantage('sansPub'), env: import.meta.env });
 ```
 
+En développement, `?pub=simulee` (ou `?plateforme=simulee`) remplace la régie par un voile « Publicité simulée »
+de 1,5 s qui donne toujours la récompense : plus besoin de `pub-simulee.ts` dans le jeu. Jamais en production, ni
+pour un jeu enfants.
+
+### Briques des jeux (0.8.0)
+
+Ce que chaque jeu refaisait de son côté. Chaque module est une fabrique sans état global ; tout est injectable.
+
+| Module | Pour | Entrée |
+|---|---|---|
+| `examen` | code d'accès pour l'examen Google Play (POST /api/v1/examen/verifier, seule l'empreinte est gardée, revérifiée au lancement) | `creerCodeAcces({ jeu, secours })` → `essayer`, `verifier`, `actif` |
+| `cycle` | bouton retour Android (pile des fenêtres ouvertes, sinon appli en arrière-plan) et passage en arrière-plan (web et Capacitor, sans doublon) | `ecouterRetour({ charger })`, `surArrierePlan({ quitter, revenir })` |
+| `langue` | langue du téléphone, choix retenu, `?lang=`, textes typés (clé manquante = erreur de compilation), pluriels, nombres et dates | `creerLangue({ langues, reference, textes, traductions })` → `t`, `choisir` |
+| `son` | base Web Audio : contexte paresseux, bus sons et musique, déblocage au premier geste, choix retenus, silence en arrière-plan | `creerSon({ couperEnArrierePlan })` → `sortieSons()`, `sortieMusique()` |
+| `evenements` | événements saisonniers : heure de Paris, fêtes (Pâques, fête des mères…), calendrier intégré remplacé par evenements.json du site s'il est valide | `creerEvenements({ integre, url })` → `actifs`, `prochain`, `charger` |
+| `quotidien` | cadeau sur 7 jours, objectifs du jour, défi du jour, série de jours joués ; état simple rangé dans la sauvegarde du jeu | `connexionDuJour`, `objectifsDuJour`, `defiReussi`, `serieJouee` |
+| `partage` | partage du téléphone (texte, lien, image), sinon copie ; grilles d'émojis | `partager({ texte, url, fichier })` → `partage`/`copie`/`annule`/`echec` |
+| `pwa` | service worker (hors appli et hors dev) et bouton « Installer » | `enregistrerServiceWorker({ actif: import.meta.env.PROD })`, `creerInstallation()` |
+| `reglages` | réglages du joueur typés, valeurs par défaut, validation | `creerReglages({ cle, defauts })` |
+| `toast` | petit message temporaire (une seule bulle, aria-live), classes `.toast` / `.vu` | `creerToast()` → `toast(texte)` |
+| `tuto` | bulles d'aide montrées une seule fois, bulle placée près d'un élément | `creerTuto({ cle })` → `aMontrer(id)`, `bulle(cible, …)` |
+| `version` | comparer des versions, adresse versionnée (cache des sprites) | `comparerVersions`, `urlVersionnee` |
+
+Chaque fichier commence par sa documentation détaillée, avec les correspondances des copies des jeux.
+
 ### serveur (dans `server/` du jeu)
 
 La clé du compte de service (`GOOGLE_PLAY_COMPTE_SERVICE`) peut être le JSON ou le chemin d'un fichier monté ; elle est

@@ -77,6 +77,58 @@
     "./serveur/compte": {
       "types": "./dist/serveur-compte.d.ts",
       "default": "./dist/serveur-compte.js"
+    },
+    "./examen": {
+      "types": "./dist/examen.d.ts",
+      "default": "./dist/examen.js"
+    },
+    "./cycle": {
+      "types": "./dist/cycle.d.ts",
+      "default": "./dist/cycle.js"
+    },
+    "./langue": {
+      "types": "./dist/langue.d.ts",
+      "default": "./dist/langue.js"
+    },
+    "./son": {
+      "types": "./dist/son.d.ts",
+      "default": "./dist/son.js"
+    },
+    "./evenements": {
+      "types": "./dist/evenements.d.ts",
+      "default": "./dist/evenements.js"
+    },
+    "./quotidien": {
+      "types": "./dist/quotidien.d.ts",
+      "default": "./dist/quotidien.js"
+    },
+    "./partage": {
+      "types": "./dist/partage.d.ts",
+      "default": "./dist/partage.js"
+    },
+    "./pwa": {
+      "types": "./dist/pwa.d.ts",
+      "default": "./dist/pwa.js"
+    },
+    "./reglages": {
+      "types": "./dist/reglages.d.ts",
+      "default": "./dist/reglages.js"
+    },
+    "./toast": {
+      "types": "./dist/toast.d.ts",
+      "default": "./dist/toast.js"
+    },
+    "./tuto": {
+      "types": "./dist/tuto.d.ts",
+      "default": "./dist/tuto.js"
+    },
+    "./version": {
+      "types": "./dist/version.d.ts",
+      "default": "./dist/version.js"
+    },
+    "./pub/adaptateurs/simulee": {
+      "types": "./dist/pub/adaptateurs/simulee.d.ts",
+      "default": "./dist/pub/adaptateurs/simulee.js"
     }
   },
   "sideEffects": [
