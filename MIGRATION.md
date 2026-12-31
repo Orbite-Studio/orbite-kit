@@ -226,6 +226,22 @@ simulée de pub en développement (`?pub=simulee`). Pour chaque jeu, remplacer s
 - `reglages.ts`, `toast`, `ui/tuto.ts` (partie « vu une fois »), `rendu/version.ts` → `reglages`, `toast`, `tuto`,
   `version` (`etatJeu` garde les clés actuelles des réglages et des tutos).
 
+- **Construction** : les étapes de `vite.config.ts` (index.html, manifeste, favicon, sprites, evenements.json,
+  achats-simulés) → `pluginsOrbite(…)` de `orbite-kit/vite`, réglages de chaque jeu dans `vite/README.md`
+  (Tuileau, Tonnelle : `css: false` ; Guinguelune : `parcours: 'plat'`).
+- **Android** : `AchatsPlayPlugin.java` et `InstallReferrerPlugin.java` du jeu → copie de référence du kit
+  (`node node_modules/orbite-kit/scripts/android.mjs`), puis inclure `android/proguard-orbite.pro`. Changements à
+  connaître (détail dans `android/README.md`) : abonnements toujours lus dans `achats()` ; `plan` / `offre` d'un
+  abonnement respectés, et l'achat est refusé s'ils n'existent pas ; vérification de signature (facultative, clé
+  `CLE_LICENCE_PLAY` ou ressource `cle_licence_play`) aussi sur les abonnements ; les autres achats d'une même mise à
+  jour passent par `achatMisAJour`. **Copie de référence non compilée ici** : la première adoption se fait sur un jeu
+  avec son build Android complet et un achat de test.
+- **AdMob** : `src/natif/admob.ts` → `blocsAdmob({ interstitiel?, recompense? }, import.meta.env)` de
+  `orbite-kit/pub/blocs` (identifiant d'application toujours dans strings.xml).
+- `src/marque.ts` → `lireMarque` de `orbite-kit/marque` (`nom` obligatoire, `site` facultatif) ; `ui/perf.ts` →
+  `orbite-kit/perf` ; fetch avec AbortController → `orbite-kit/reseau` ; test de version → `ecartVersion(VERSION,
+  build.gradle)`.
+
 ## 0.7.2 → 0.7.3
 
 Compatible, rien d'obligatoire. Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.7.3/orbite-kit-0.7.3.tgz"`.

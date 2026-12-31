@@ -34,3 +34,22 @@ export function urlVersionnee(url: string, version: string, param = 'v'): string
   const ancre = i < 0 ? '' : url.slice(i);
   return `${base}${base.includes('?') ? '&' : '?'}${encodeURIComponent(param)}=${encodeURIComponent(version)}${ancre}`;
 }
+
+/** versionName et versionCode lus dans android/app/build.gradle (texte), null s'ils manquent. */
+export function versionGradle(texte: string): { versionName: string; versionCode: number } | null {
+  const nom = /versionName\s*[=(]?\s*["']([^"']+)["']/.exec(texte)?.[1];
+  const code = /versionCode\s*[=(]?\s*(\d+)/.exec(texte)?.[1];
+  return nom && code ? { versionName: nom, versionCode: Number(code) } : null;
+}
+
+/**
+ * Pour le test « version.ts = build.gradle » de chaque jeu : message d'écart, ou null si tout va bien.
+ *   expect(ecartVersion(VERSION, readFileSync('android/app/build.gradle', 'utf8'))).toBeNull();
+ */
+export function ecartVersion(versionJeu: string, buildGradle: string): string | null {
+  const g = versionGradle(buildGradle);
+  if (!g) return 'build.gradle : versionName ou versionCode introuvable';
+  if (!/^\d+\.\d+\.\d+$/.test(versionJeu)) return `version du jeu mal formée : « ${versionJeu} » (attendu x.y.z)`;
+  return comparerVersions(versionJeu, g.versionName) === 0 && versionJeu === g.versionName ? null
+    : `version du jeu « ${versionJeu} » ≠ versionName « ${g.versionName} » de build.gradle`;
+}

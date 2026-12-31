@@ -287,9 +287,24 @@ Ce que chaque jeu refaisait de son côté. Chaque module est une fabrique sans �
 | `reglages` | réglages du joueur typés, valeurs par défaut, validation | `creerReglages({ cle, defauts })` |
 | `toast` | petit message temporaire (une seule bulle, aria-live), classes `.toast` / `.vu` | `creerToast()` → `toast(texte)` |
 | `tuto` | bulles d'aide montrées une seule fois, bulle placée près d'un élément | `creerTuto({ cle })` → `aMontrer(id)`, `bulle(cible, …)` |
-| `version` | comparer des versions, adresse versionnée (cache des sprites) | `comparerVersions`, `urlVersionnee` |
+| `version` | comparer des versions, adresse versionnée (cache des sprites), test « version.ts = build.gradle » | `comparerVersions`, `urlVersionnee`, `ecartVersion` |
+| `marque` | fiche d'identité du jeu (marque.json : nom, description, site, lien de partage, couleur, profil de pub) | `lireMarque(brut)`, `initiale(nom)` |
+| `reseau` | fetch avec délai maximal (lecture du corps comprise), appel JSON qui ne lève jamais | `fetchAvecDelai`, `jsonAvecDelai` |
+| `perf` | compteur de performances à l'écran (`?fps=1`) | `creerCompteurPerf({ extra })` → `image()`, `afficher()` |
+| `pub/blocs` | blocs AdMob du build : vrais en production, de test en développement et en essai (`pubtest`, `demo`) | `blocsAdmob({ recompense }, import.meta.env)` → option `admob` d'initPub |
 
 Chaque fichier commence par sa documentation détaillée, avec les correspondances des copies des jeux.
+
+### Construction (`orbite-kit/vite`) et Android (`android/`)
+
+- `vite.config.ts` : `plugins: pluginsOrbite({ marque: {…}, sprites: true, evenements: true, achatsSimules: true })`
+  remplace le remplissage d'index.html (%NOM%, %DESCRIPTION%…), le manifeste, le favicon, l'empreinte des sprites
+  (`__SPRITES_V__`), evenements.json et le marqueur `achats-simules.txt`. Sortie identique à celle des jeux : voir
+  `vite/README.md`, jeu par jeu.
+- Plugins Java de référence (`AchatsPlay` pour Google Play Billing 8, `InstallReferrer`) :
+  `node node_modules/orbite-kit/scripts/android.mjs` les copie dans le paquet Java du jeu (`--verifier` : compare
+  seulement). Enregistrement dans MainActivity, dépendances Gradle, règles R8 (`android/proguard-orbite.pro`) et
+  différences avec chaque ancienne copie : `android/README.md`.
 
 ### serveur (dans `server/` du jeu)
 

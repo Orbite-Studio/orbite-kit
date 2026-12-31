@@ -7,7 +7,10 @@
   "repository": "github:Orbite-Studio/orbite-kit",
   "files": [
     "dist",
-    "MIGRATION.md"
+    "MIGRATION.md",
+    "vite",
+    "android",
+    "scripts/android.mjs"
   ],
   "exports": {
     "./stockage": {
@@ -129,6 +132,26 @@
     "./pub/adaptateurs/simulee": {
       "types": "./dist/pub/adaptateurs/simulee.d.ts",
       "default": "./dist/pub/adaptateurs/simulee.js"
+    },
+    "./vite": {
+      "types": "./vite/index.d.ts",
+      "default": "./vite/index.mjs"
+    },
+    "./marque": {
+      "types": "./dist/marque.d.ts",
+      "default": "./dist/marque.js"
+    },
+    "./reseau": {
+      "types": "./dist/reseau.d.ts",
+      "default": "./dist/reseau.js"
+    },
+    "./perf": {
+      "types": "./dist/perf.d.ts",
+      "default": "./dist/perf.js"
+    },
+    "./pub/blocs": {
+      "types": "./dist/pub/blocs.d.ts",
+      "default": "./dist/pub/blocs.js"
     }
   },
   "sideEffects": [
