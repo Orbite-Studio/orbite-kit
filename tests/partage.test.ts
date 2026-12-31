@@ -69,6 +69,13 @@ describe('partage', () => {
     expect(plugin.share).not.toHaveBeenCalled();
   });
 
+  it('plugin Capacitor rendu directement (proxy avec then) : jamais attendu, partage fait', async () => {
+    const share = vi.fn().mockResolvedValue({});
+    const proxy = { then() { /* le proxy Capacitor : ne se résout jamais */ }, share };
+    expect(await partager({ texte: 'a', natif: () => proxy, dansAppli: () => true, navigator: {} })).toBe('partage');
+    expect(share).toHaveBeenCalled();
+  });
+
   it('plugin qui ne se charge pas : repli', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     expect(await partager({ texte: 'a', natif: () => Promise.reject(new Error('absent')), dansAppli: () => true, navigator: { clipboard: { writeText } } })).toBe('copie');

@@ -79,7 +79,11 @@ export function bulle(cible: HTMLElement, o: OptionsBulle): () => void {
   let fermer = () => { /* */ };
   try {
     if (!doc?.body) return fermer;
-    doc.querySelectorAll(`.${classe}`).forEach((x) => x.remove());
+    // la précédente est fermée pour de bon (minuteries, écoute, cible) sans appeler son surFermeture
+    doc.querySelectorAll(`.${classe}`).forEach((x) => {
+      const f = (x as { _fermerTuto?: (silence: boolean) => void })._fermerTuto;
+      if (f) f(true); else x.remove();
+    });
     const b = doc.createElement('div');
     b.className = classe;
     b.setAttribute('role', 'status');
@@ -96,26 +100,30 @@ export function bulle(cible: HTMLElement, o: OptionsBulle): () => void {
     const cx = r.left + r.width / 2;
     const gauche = Math.max(12, Math.min(fen.innerWidth - bw - 12, cx - bw / 2));
     b.style.left = `${gauche}px`;
-    b.style.setProperty('--fleche', `${cx - gauche}px`);
+    b.style.setProperty('--fleche', `${Math.max(0, Math.min(bw, cx - gauche))}px`);
     const h = b.offsetHeight;
-    if (r.top - h - 14 > 8) { b.style.top = `${r.top - h - 14}px`; b.classList.add('dessus'); }
-    else if (r.bottom + 14 + h < fen.innerHeight - 8) { b.style.top = `${r.bottom + 14}px`; b.classList.add('dessous'); }
-    else b.style.top = `${Math.max(8, Math.min(fen.innerHeight - h - 8, r.top + r.height / 2 - h / 2))}px`;
+    // cible hors de l'écran (défilée) : la bulle reste visible
+    const borne = (y: number) => Math.max(8, Math.min(fen.innerHeight - h - 8, y));
+    if (r.top - h - 14 > 8 && r.top < fen.innerHeight) { b.style.top = `${borne(r.top - h - 14)}px`; b.classList.add('dessus'); }
+    else if (r.bottom + 14 + h < fen.innerHeight - 8 && r.bottom > 0) { b.style.top = `${borne(r.bottom + 14)}px`; b.classList.add('dessous'); }
+    else b.style.top = `${borne(r.top + r.height / 2 - h / 2)}px`;
     if (classeCible) cible.classList.add(classeCible);
 
     const minuteries: ReturnType<typeof setTimeout>[] = [];
-    fermer = () => {
+    const clore = (silence: boolean) => {
       if (ferme) return;
       ferme = true;
       minuteries.forEach(clearTimeout);
       doc.removeEventListener('pointerdown', fermer, true);
       try {
-        b.classList.add('part');
         if (classeCible) cible.classList.remove(classeCible);
-        setTimeout(() => b.remove(), 250);
+        if (silence) b.remove();
+        else { b.classList.add('part'); setTimeout(() => b.remove(), 250); }
       } catch { /* */ }
-      try { o.surFermeture?.(); } catch { /* */ }
+      if (!silence) { try { o.surFermeture?.(); } catch { /* */ } }
     };
+    fermer = () => clore(false);
+    (b as unknown as { _fermerTuto?: (silence: boolean) => void })._fermerTuto = clore;
     // le toucher qui ferme sert aussi au jeu : on écoute sans l'arrêter
     if (o.fermerAuToucher !== false) minuteries.push(setTimeout(() => { if (!ferme) doc.addEventListener('pointerdown', fermer, { capture: true, once: true }); }, 400));
     const d = o.dureeMs ?? 9000;

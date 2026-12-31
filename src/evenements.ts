@@ -209,7 +209,11 @@ export interface OptionsEvenements<E extends EvenementBase> {
   url?: string;
   /** fetch ; par défaut celui du navigateur. */
   fetch?: FetchEvenements;
-  /** Validation du distant (liste de problèmes, vide si bon) ; par défaut verifierCalendrier sans règle du jeu. */
+  /**
+   * Validation du distant (liste de problèmes, vide si bon). Par défaut verifierCalendrier sans règle du jeu : seule la
+   * structure est vérifiée. À donner dès que le jeu lit ses propres champs (décor, grilles, types connus…), sinon un
+   * evenements.json incomplet serait accepté : `(c) => verifierCalendrier(c, { types, verifier })`.
+   */
   valider?: (c: unknown) => string[];
   /** Horloge (ms) ; par défaut Date.now. */
   maintenant?: () => number;

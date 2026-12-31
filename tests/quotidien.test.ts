@@ -172,3 +172,15 @@ describe('creerQuotidien', () => {
     expect(q.jour()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
+
+import { connexionDepuisCompteur as cc, connexionDepuisNumero as cn, serieDepuisBaragouin as sb } from '../src/quotidien';
+describe('convertisseurs rappelés', () => {
+  it('un état déjà converti est rendu tel quel', () => {
+    const a = cc({ last: '2026-12-30', count: 9 });
+    expect(cc(a as never)).toEqual(a);
+    const b = cn({ jour: 20000, serie: 3 });
+    expect(cn(b as never)).toEqual(b);
+    const c = sb({ longueur: 4, dernier: '2026-12-30', record: 6, jokers: 1, proteges: [] });
+    expect(sb(c as never)).toEqual(c);
+  });
+});

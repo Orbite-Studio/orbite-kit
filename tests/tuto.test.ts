@@ -57,9 +57,23 @@ describe('tuto', () => {
     const fermer = bulle(cible, { texte: 'a', dureeMs: 1000, surFermeture: fin });
     bulle(cible, { texte: 'b', dureeMs: 0, fermerAuToucher: false });
     expect(document.querySelectorAll('.bulle-tuto').length).toBe(1);
+    // la bulle remplacée est close pour de bon : ni surFermeture tardif, ni cible retirée à la nouvelle
     vi.advanceTimersByTime(1000);
-    expect(fin).toHaveBeenCalledTimes(2);
+    expect(fin).toHaveBeenCalledTimes(1);
+    expect(cible.classList.contains('cible-tuto')).toBe(true);
     fermer();
-    expect(fin).toHaveBeenCalledTimes(2);
+    expect(fin).toHaveBeenCalledTimes(1);
+  });
+
+  it('bulle : cible défilée hors de l\'écran, la bulle reste visible', () => {
+    const cible = document.createElement('div');
+    document.body.appendChild(cible);
+    for (const [top, bottom] of [[-260, -200], [2000, 2060]]) {
+      cible.getBoundingClientRect = () => ({ top, bottom, left: 10, right: 50, width: 40, height: 60, x: 10, y: top, toJSON() {} }) as DOMRect;
+      bulle(cible, { texte: 'x', dureeMs: 0, fermerAuToucher: false, fenetre: { innerWidth: 400, innerHeight: 800 } });
+      const y = parseFloat((document.querySelector('.bulle-tuto') as HTMLElement).style.top);
+      expect(y).toBeGreaterThanOrEqual(8);
+      expect(y).toBeLessThanOrEqual(800);
+    }
   });
 });

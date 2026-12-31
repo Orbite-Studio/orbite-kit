@@ -7,14 +7,20 @@ export function partiesVersion(v: string): number[] {
   return m.split('.').map((x) => { const n = parseInt(x, 10); return Number.isFinite(n) && n >= 0 ? n : 0; });
 }
 
-/** -1 si a < b, 0 si égales, 1 si a > b (« 1.10.0 » > « 1.9.3 » ; « 1.2 » = « 1.2.0 »). */
+const prerelease = (v: string) => /-/.test(String(v ?? '').trim().replace(/^v/i, '').split('+')[0] ?? '');
+
+/**
+ * -1 si a < b, 0 si égales, 1 si a > b (« 1.10.0 » > « 1.9.3 » ; « 1.2 » = « 1.2.0 ») ; à numéros égaux, une
+ * préversion passe avant (« 1.0.0-beta » < « 1.0.0 »).
+ */
 export function comparerVersions(a: string, b: string): -1 | 0 | 1 {
   const x = partiesVersion(a), y = partiesVersion(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
     const d = (x[i] ?? 0) - (y[i] ?? 0);
     if (d) return d < 0 ? -1 : 1;
   }
-  return 0;
+  const pa = prerelease(a), pb = prerelease(b);
+  return pa === pb ? 0 : pa ? -1 : 1;
 }
 
 /** La version installée est plus ancienne que `minimum` (mise à jour à proposer). */

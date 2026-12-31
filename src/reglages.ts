@@ -86,7 +86,12 @@ export function creerReglages<R extends Record<string, unknown>>(o: OptionsRegla
     if (!changees.length) return;
     const r = etat();
     if (o.etatJeu) { try { o.etatJeu.ecrire({ ...r }); } catch { /* */ } }
-    else ls.ecrireJson(o.cle, r);
+    else {
+      // les clés d'une autre version du jeu (plus récente, après un retour en arrière) sont gardées telles quelles
+      const b = ls.json<unknown>(o.cle, {});
+      const autres = b && typeof b === 'object' && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
+      ls.ecrireJson(o.cle, { ...autres, ...r });
+    }
     for (const f of abonnes) { try { f({ ...r }, changees); } catch { /* */ } }
   };
   const poser = (partiel: Partial<R>): boolean => {

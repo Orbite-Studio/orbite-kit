@@ -104,12 +104,23 @@ export const NOMS_LANGUES: Readonly<Record<string, string>> = {
 
 const primaire = (tag: string) => tag.toLowerCase().split(/[-_]/)[0];
 
-/** Langue du jeu qui correspond à `tag` : même code d'abord ('pt-BR'), sinon même langue principale ('de-AT' → 'de'). */
+/**
+ * Langue du jeu qui correspond à `tag` : même code d'abord ('pt-BR'), sinon chinois traditionnel ou simplifié selon
+ * l'écriture ou le pays (zh-TW, zh-HK, zh-MO, -Hant → zh-Hant ; zh-CN, zh-SG, -Hans → zh-Hans), sinon même langue
+ * principale ('de-AT' → 'de').
+ */
 export function correspondance<L extends string>(langues: readonly L[], tag: string | null | undefined): L | null {
   if (!tag || typeof tag !== 'string') return null;
-  const bas = tag.toLowerCase().replace('_', '-');
+  const bas = tag.toLowerCase().replace(/_/g, '-');
   const exacte = langues.find((l) => l.toLowerCase() === bas);
   if (exacte) return exacte;
+  if (primaire(bas) === 'zh') {
+    const parties = bas.split('-');
+    const ecriture = parties.includes('hant') || ['tw', 'hk', 'mo'].some((x) => parties.includes(x)) ? 'zh-hant'
+      : parties.includes('hans') || ['cn', 'sg'].some((x) => parties.includes(x)) ? 'zh-hans' : null;
+    const z = ecriture && langues.find((l) => l.toLowerCase() === ecriture);
+    if (z) return z;
+  }
   const p = primaire(bas);
   return langues.find((l) => primaire(l) === p) ?? null;
 }
@@ -179,7 +190,8 @@ export function creerLangue<const L extends string, const R extends L, D extends
   const chaine = (): L[] => [...new Set<L>([actuelle, ...(o.secours ?? []), o.reference])];
 
   function pluriel(p: Pluriel, vars?: Vars): string {
-    const n = typeof vars?.n === 'number' ? vars.n : 0;
+    const brut = vars?.n;
+    const n = typeof brut === 'number' ? brut : Number.isFinite(Number(brut)) && brut !== '' && brut !== undefined && brut !== null ? Number(brut) : 0;
     if (n === 0 && p.zero !== undefined) return p.zero;
     let forme: Intl.LDMLPluralRule = n === 1 ? 'one' : 'other';
     try { forme = new Intl.PluralRules(locale()).select(n); } catch { /* */ }

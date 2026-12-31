@@ -143,3 +143,21 @@ describe('langue', () => {
     expect(l.t('Vague {n}', { n: 3 })).toBe('Vague 3');
   });
 });
+
+import { correspondance as corr073 } from '../src/langue';
+import { comparerVersions as cmp073 } from '../src/version';
+describe('relecture 0.8.0', () => {
+  it('chinois traditionnel selon le pays ou l\'écriture, soulignés multiples', () => {
+    const l = ['fr', 'zh-Hans', 'zh-Hant'] as const;
+    expect(corr073(l, 'zh-TW')).toBe('zh-Hant');
+    expect(corr073(l, 'zh_Hant_HK')).toBe('zh-Hant');
+    expect(corr073(l, 'zh-CN')).toBe('zh-Hans');
+    expect(corr073(l, 'zh')).toBe('zh-Hans');
+    expect(corr073(['fr', 'zh'] as const, 'zh-TW')).toBe('zh');
+  });
+  it('préversion avant la version', () => {
+    expect(cmp073('1.0.0-beta', '1.0.0')).toBe(-1);
+    expect(cmp073('1.0.0', '1.0.0-rc1')).toBe(1);
+    expect(cmp073('1.0.1-beta', '1.0.0')).toBe(1);
+  });
+});

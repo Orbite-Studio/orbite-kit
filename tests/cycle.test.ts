@@ -115,6 +115,18 @@ describe('ecouterRetour', () => {
 });
 
 describe('surArrierePlan', () => {
+  it('jeu lancé caché : son premier affichage n\'appelle pas revenir', () => {
+    cacher(true);
+    const quitter = vi.fn(), revenir = vi.fn();
+    const stop = surArrierePlan({ quitter, revenir });
+    cacher(false);
+    expect(revenir).not.toHaveBeenCalled();
+    cacher(true);
+    cacher(false);
+    expect(quitter).toHaveBeenCalledTimes(1);
+    expect(revenir).toHaveBeenCalledTimes(1);
+    stop();
+  });
   it('web : visibilitychange et pagehide dédupliqués', () => {
     const quitter = vi.fn(), revenir = vi.fn();
     const stop = surArrierePlan({ quitter, revenir });

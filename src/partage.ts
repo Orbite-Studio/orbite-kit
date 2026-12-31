@@ -4,7 +4,7 @@
 // Le plugin n'est chargé que dans l'application, par un Chargeur (aucun import de Capacitor ici) :
 //   natif: pluginDe(() => import('@capacitor/share'), 'Share')
 // La WebView Android n'a pas navigator.share : sans plugin, l'application copie le texte.
-import type { Chargeur } from './natif.js';
+import { charge, type Chargeur } from './natif.js';
 import { estNatif } from './plateforme.js';
 
 /** 'partage' : feuille ouverte et choix fait ; 'copie' : texte copié ; 'annule' : le joueur a fermé la feuille ; 'echec' : rien n'a marché. */
@@ -75,6 +75,8 @@ export async function copier(texte: string, o: { navigator?: NavigateurPartage; 
     z.style.opacity = '0';
     doc.body.appendChild(z);
     z.select();
+    // Safari (iPhone) : select() ne sélectionne rien dans un champ en lecture seule
+    try { z.focus(); z.setSelectionRange(0, texte.length); } catch { /* */ }
     const ok = doc.execCommand('copy');
     z.remove();
     return ok;
@@ -112,7 +114,7 @@ export async function partager(o: OptionsPartage): Promise<ResultatPartage> {
 
   if (o.natif && !fichier && (o.dansAppli ?? estNatif)()) {
     try {
-      const p = await o.natif();
+      const p = await charge(o.natif);
       await p.share({ title: o.titre, text: o.texte, url: o.url, dialogTitle: o.titre });
       return 'partage';
     } catch (e) { if (estAnnulation(e)) return 'annule'; }

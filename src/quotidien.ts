@@ -73,6 +73,8 @@ export function lireConnexion(x: unknown): EtatConnexion {
  * pour garder la série. Le jour 1..7 affiché vaut rang + 1. Frontière compte en jours de Paris : lui passer jourParis.
  */
 export function connexionDepuisCompteur(s: { last?: string; count?: number } | null | undefined, longueur: number = CADEAUX.length): EtatConnexion {
+  // déjà converti (rappelé à chaque chargement) : rendu tel quel
+  if (s && typeof s === 'object' && 'dernierJour' in s) return lireConnexion(s);
   if (!s || !estJour(s.last) || !(Number(s.count) >= 1)) return connexionNeuve();
   return { dernierJour: s.last, rang: (Math.floor(Number(s.count)) - 1) % longueur, reclame: true };
 }
@@ -82,6 +84,7 @@ export function connexionDepuisCompteur(s: { last?: string; count?: number } | n
  * Ses cadeaux typés ({ quoi, n }) se passent tels quels à cadeauDuJour / reclamerCadeau.
  */
 export function connexionDepuisNumero(s: { jour?: number; serie?: number } | null | undefined, longueur: number = CADEAUX.length): EtatConnexion {
+  if (s && typeof s === 'object' && 'dernierJour' in s) return lireConnexion(s);
   if (!s || !Number.isInteger(s.jour) || (s.jour as number) < 0 || !(Number(s.serie) >= 1)) return connexionNeuve();
   return { dernierJour: jourDeNumero(s.jour as number), rang: (Math.floor(Number(s.serie)) - 1) % longueur, reclame: true };
 }
@@ -223,10 +226,12 @@ export function serieAu(e: EtatSerie, jour: string = jourLocal()): { longueur: n
 export const serieActuelle = (e: EtatSerie, jour: string = jourLocal()): number => serieAu(e, jour).longueur;
 
 /** Série de Baragouin (`{ longueur, dernier, record, jokers, proteges }`) en EtatSerie (dernier → dernierJour). */
-export function serieDepuisBaragouin(s: { longueur?: number; dernier?: string | null; record?: number; jokers?: number; proteges?: string[] } | null | undefined): EtatSerie {
+export function serieDepuisBaragouin(s: { longueur?: number; dernier?: string | null; dernierJour?: string | null; record?: number; jokers?: number; proteges?: string[] } | null | undefined): EtatSerie {
   if (!s || typeof s !== 'object') return serieNeuve(1);
+  // ancien champ `dernier`, ou déjà converti (`dernierJour`) : rappelable à chaque chargement
+  const dernier = s.dernier ?? s.dernierJour;
   return {
-    dernierJour: estJour(s.dernier) ? s.dernier : null,
+    dernierJour: estJour(dernier) ? dernier : null,
     longueur: Number.isInteger(s.longueur) ? (s.longueur as number) : 0,
     record: Number.isInteger(s.record) ? (s.record as number) : 0,
     jokers: Number.isInteger(s.jokers) ? (s.jokers as number) : 0,

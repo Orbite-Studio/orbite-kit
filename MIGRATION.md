@@ -202,7 +202,12 @@ simulée de pub en développement (`?pub=simulee`). Pour chaque jeu, remplacer s
   `essayer` rend aussi `'trop'` (429, trop d'essais) : afficher « réessayez dans une minute ».
 - Bouton retour : `ecouterRetour({ charger: pluginDe(() => import('@capacitor/app'), 'App') })`, `empiler(fermer)` à
   l'ouverture de chaque menu ou fenêtre. Sans fenêtre ouverte, l'appli passe en arrière-plan (minimizeApp).
+  Cartolette, Mosaïste, Naguère : retirer le `OnBackPressedCallback` Java (`window.<jeu>Retour`), sinon les deux
+  traitent le retour. Écluse, Enluminure, Guinguelune, Foodiedrawl, Mosaïste : installer `@capacitor/app`.
 - Handlers `visibilitychange` → `surArrierePlan({ quitter, revenir, charger })` : sauvegarde, pause, son, mesure.
+  Sur Android, une pub plein écran ou la fenêtre d'achat Google Play est une autre activité : `quitter` puis
+  `revenir` arrivent pendant la pub ou l'achat. Dans `revenir`, ne pas relancer la partie tant que la pub ou l'achat
+  tient la pause (couper le son, oui ; reprendre le jeu, non).
 - `src/pub-simulee.ts` et la `fabrique` de `?pub=simulee` → à retirer (dans le kit).
 - `src/i18n/` → `orbite-kit/langue` (dictionnaires gardés tels quels ; Cogito : `ajouter` après chargement).
 - `src/audio.ts` / `sfx.ts` → `orbite-kit/son` pour le contexte, les gains et le déblocage ; les sons restent au jeu.
@@ -210,6 +215,8 @@ simulée de pub en développement (`?pub=simulee`). Pour chaque jeu, remplacer s
 - `src/core/evenements.ts` + `src/evenements/index.ts` → `orbite-kit/evenements` ; calendrier.json et evenements.json
   lus tels quels. Tuileau, Teinte, Mosaïste : `enCours` → `actifs`, `bonusDuJour` → `effetsBonus`, niveaux ouverts
   par jour → `ouvertes`.
+  **Donner `valider`** (les règles de l'ancien verifierCalendrier du jeu : décor, grilles, types) : sans lui, seule la
+  structure du calendrier distant est vérifiée.
 - `src/core/quotidien.ts` → `orbite-kit/quotidien`, mêmes formes d'état (les joueurs gardent leur série).
   Frontière : `connexionDepuisCompteur(save.streak)` ; Guinguelune : `connexionDepuisNumero`, `objectifsDepuisMissions` ;
   Baragouin : `serieDepuisBaragouin`. Un jour antérieur au dernier (horloge reculée) ne change plus rien.

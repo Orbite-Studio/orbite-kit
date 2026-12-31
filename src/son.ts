@@ -46,7 +46,11 @@ export interface OptionsSon {
   couperEnArrierePlan?: boolean | 'appli';
   /** Dit si le jeu tourne en appli (pour 'appli') ; par défaut estNatif() (Capacitor). */
   dansAppli?: () => boolean;
-  /** Gestes qui débloquent l'audio (une seule fois). Par défaut pointerdown et keydown ; [] : le jeu appelle debloquer(). */
+  /**
+   * Gestes qui débloquent l'audio. Par défaut pointerdown, pointerup, touchend, click et keydown : sur écran tactile,
+   * seuls pointerup, touchend et click comptent comme geste du joueur pour le navigateur. Écoutés jusqu'à ce que le
+   * contexte tourne vraiment. [] : le jeu appelle debloquer().
+   */
   gestes?: readonly string[];
   /** Volumes de départ, avant ceux retenus (par défaut 1, 1, 1). */
   volumes?: Partial<Volumes>;
@@ -138,7 +142,7 @@ export function creerSon(o: OptionsSon = {}): Son {
       general.connect(c.destination);
       n = { contexte: c, general, sons: bs, musique: bm };
       appliquer();
-      if (raisons.size) void c.suspend?.()?.catch?.(() => undefined);
+      if (raisons.size) suspendre(c);
       try { o.surCreation?.(n); } catch { /* */ }
     } catch {
       echec = true;
@@ -150,6 +154,12 @@ export function creerSon(o: OptionsSon = {}): Son {
   const relancer = (c: AudioContext) => {
     try { if (c.state === 'suspended' || (c.state as string) === 'interrupted') void c.resume()?.catch?.(() => undefined); } catch { /* */ }
   };
+  // suspend() est asynchrone : si la dernière raison de couper tombe entre-temps, on relance aussitôt après
+  function suspendre(c: AudioContext) {
+    try {
+      void Promise.resolve(c.suspend?.()).then(() => { if (!raisons.size) relancer(c); }, () => undefined);
+    } catch { /* */ }
+  }
 
   function contexte(): AudioContext | null {
     if (raisons.size) return null;
@@ -166,35 +176,44 @@ export function creerSon(o: OptionsSon = {}): Son {
     if (avant === apres) return;
     const c = n?.contexte;
     try {
-      if (c && apres && c.state === 'running') void c.suspend()?.catch?.(() => undefined);
-      if (c && !apres) relancer(c);
+      if (c && apres) suspendre(c);
+      // relancé même si l'état dit encore « running » : un suspend() en cours finirait sinon par tout couper
+      if (c && !apres) void c.resume?.()?.catch?.(() => undefined);
     } catch { /* */ }
     prevenir();
   }
 
   // ——— déblocage au premier geste
-  const gestes = o.gestes ?? ['pointerdown', 'keydown'];
+  const gestes = o.gestes ?? ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
   const surGeste = () => debloquer();
   function retirerGestes() {
     for (const g of gestes) { try { page?.removeEventListener(g, surGeste, true); } catch { /* */ } }
   }
+  const finir = (c: AudioContext) => {
+    if (debloque || c.state !== 'running') return;
+    debloque = true;
+    retirerGestes();
+    // coupé pendant le geste (pub, arrière-plan) : l'audio est ouvert, on le remet en pause
+    if (raisons.size) suspendre(c);
+    prevenir();
+  };
   function debloquer() {
+    if (debloque) return;
     const x = creer();
     if (!x) return;
-    retirerGestes();
     const c = x.contexte;
-    if (!raisons.size) relancer(c);
-    if (!debloque) {
-      debloque = true;
-      // Safari (iPhone) : un son vide joué pendant le geste ouvre l'audio
-      try {
-        const src = c.createBufferSource();
-        src.buffer = c.createBuffer(1, 1, 22050);
-        src.connect(c.destination);
-        src.start(0);
-      } catch { /* */ }
-      prevenir();
-    }
+    // Safari (iPhone) : relancer et jouer un son vide pendant le geste ouvre l'audio, même si le jeu est coupé
+    try {
+      const src = c.createBufferSource();
+      src.buffer = c.createBuffer(1, 1, 22050);
+      src.connect(c.destination);
+      src.start(0);
+    } catch { /* */ }
+    try {
+      const p = c.state === 'running' ? undefined : c.resume?.();
+      finir(c);
+      if (p) void Promise.resolve(p).then(() => finir(c), () => undefined);
+    } catch { /* */ }
   }
   for (const g of gestes) { try { page?.addEventListener(g, surGeste, { capture: true, passive: true }); } catch { /* */ } }
 

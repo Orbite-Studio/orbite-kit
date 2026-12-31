@@ -6,7 +6,7 @@
 // Plugin absent ou page web : le bouton retour garde son comportement par défaut, seuls les événements du navigateur
 // sont écoutés.
 import { estNatif } from './plateforme.js';
-import type { Chargeur } from './natif.js';
+import { charge, type Chargeur } from './natif.js';
 
 /** Abonnement rendu par addListener (PluginListenerHandle de Capacitor). */
 export interface EcouteApp { remove(): Promise<void> }
@@ -23,10 +23,9 @@ export interface PluginAppRetour {
   exitApp?(): Promise<void>;
 }
 
-/** Charge le plugin, emballé : un plugin rendu directement (proxy « thenable » de Capacitor) n'est jamais attendu. */
+/** Charge le plugin (charge de natif) : rendu directement il est emballé, dans une promesse attendu 10 s au plus. */
 async function charger<T>(f: Chargeur<T>): Promise<{ p: T }> {
-  const r = f();
-  return { p: r instanceof Promise ? await r : r };
+  return { p: await charge(f) };
 }
 
 /** Ajoute une écoute ; si l'arrêt est venu pendant l'installation, elle est retirée aussitôt. */
@@ -156,12 +155,16 @@ export interface OptionsArrierePlan {
 export function surArrierePlan(o: OptionsArrierePlan): () => void {
   const doc = (globalThis as { document?: Document }).document;
   let actif = !doc?.hidden;
+  // revenir n'est appelé qu'après un quitter (jeu lancé caché : son premier affichage n'est pas un retour)
+  let quitte = false;
   let arrete = false;
   const ecoutes: EcouteApp[] = [];
 
   const changer = (visible: boolean, cause: CauseCycle) => {
     if (arrete || visible === actif) return;
     actif = visible;
+    if (visible && !quitte) return;
+    quitte = !visible;
     try { (visible ? o.revenir : o.quitter)?.(cause); } catch { /* erreur du jeu : l'écoute continue */ }
   };
 

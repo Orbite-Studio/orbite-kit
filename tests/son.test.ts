@@ -157,4 +157,33 @@ describe('son', () => {
     expect(son.sortieSons()).toBeNull();
     expect(() => { son.debloquer(); son.activerSons(false); son.couper('pub', true); son.arreter(); }).not.toThrow();
   });
+
+  it('geste refusé par le navigateur (contexte resté suspendu) : écoute gardée, débloqué au geste suivant', async () => {
+    let accepte = false;
+    class Retif extends FauxContexte { resume() { if (accepte) this.state = 'running'; return Promise.resolve(); } }
+    const son = creerSon({ contexte: () => new Retif() as unknown as AudioContext });
+    document.dispatchEvent(new Event('pointerdown'));
+    await Promise.resolve(); await Promise.resolve();
+    expect(son.etat().debloque).toBe(false);
+    accepte = true;
+    document.dispatchEvent(new Event('pointerup'));
+    await Promise.resolve(); await Promise.resolve();
+    expect(son.etat().debloque).toBe(true);
+    son.arreter();
+  });
+
+  it('couper puis relancer avant la fin du suspend : le contexte tourne à la fin', async () => {
+    let finir: () => void = () => {};
+    class Lent extends FauxContexte { suspend() { return new Promise<void>((ok) => { finir = () => { this.state = 'suspended'; ok(); }; }); } }
+    const c = new Lent();
+    const son = creerSon({ contexte: () => c as unknown as AudioContext });
+    son.contexte();
+    expect(c.state).toBe('running');
+    son.couper('pub', true);
+    son.couper('pub', false);
+    finir();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(c.state).toBe('running');
+    son.arreter();
+  });
 });

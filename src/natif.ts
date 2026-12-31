@@ -42,7 +42,11 @@ export function pluginDe<M, K extends keyof M>(importer: () => Promise<M>, nom: 
 const BLOQUE_MS = 10_000;
 
 /** Charge un plugin, qu'il soit rendu directement ou par une promesse ; erreur claire s'il ne vient jamais. */
-async function charge<T>(f: Chargeur<T>, delaiMs = BLOQUE_MS): Promise<T> {
+/**
+ * Charge un plugin : rendu directement, il est emballé (sansThen) ; dans une promesse, attendu au plus `delaiMs`
+ * (10 s), puis erreur claire (proxy Capacitor rendu dans une promesse sans pluginDe).
+ */
+export async function charge<T>(f: Chargeur<T>, delaiMs = BLOQUE_MS): Promise<T> {
   const r = f();
   if (!(r instanceof Promise)) return (r && typeof r === 'object' ? sansThen(r as object) : r) as T;
   let t: ReturnType<typeof setTimeout> | undefined;
