@@ -192,6 +192,14 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
+## 0.8.1 → version suivante (en préparation, pas encore publiée)
+
+- **langue, régression de la 0.8.1 corrigée** (Teinte) : en 0.8.1, une clé dont le texte de référence est une fonction à
+  objet typé (`(p: { n: number }) => …`) exigeait exactement ce type dans chaque traduction ; des langues typées
+  `Record<Cle, string | ((p: any) => string)>` ne compilaient plus (TS2322). Elles compilent de nouveau, comme en 0.8.0.
+  Seules les fonctions à arguments positionnels (`(n: number, total: number) => …`) gardent leurs arguments exacts.
+  Taper chaque langue `Traduction<typeof fr>` reste conseillé.
+
 ## 0.8.0 → 0.8.1
 
 Compatible : rien à changer dans un jeu qui ne prend pas les nouvelles options. Dépendance :

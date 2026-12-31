@@ -41,7 +41,15 @@ export type Dico = Record<string, Texte | TexteTypé>;
  * positionnels ou une liste garde le type de la référence (mêmes arguments, liste) ; les autres sont des Texte.
  */
 export type Traduction<D> = {
-  [K in keyof D]: D[K] extends string | Pluriel ? Texte : D[K] extends readonly string[] ? readonly string[] : D[K] extends (p: Vars) => string ? Texte : D[K];
+  [K in keyof D]: D[K] extends string | Pluriel
+    ? Texte
+    : D[K] extends readonly string[]
+      ? readonly string[]
+      : // texte à variables (aucun argument, ou un seul objet : (p: { n: number }) => …) : n'importe quel Texte, comme en
+        // 0.8.0 ; arguments positionnels ((n: number, total: number) => …) : mêmes arguments que la référence
+        D[K] extends (...a: infer A) => string
+        ? A extends [] | [object] | [object?] | [unknown?] ? Texte : D[K]
+        : Texte;
 };
 
 /** Sources lues pour choisir la langue au démarrage, dans l'ordre donné. */

@@ -184,3 +184,17 @@ describe('langue 0.8.1 : textes typés (Baragouin), repli sans retenir (Cogito)'
     expect(m.get('j.langue')).toBe('en');
   });
 });
+
+describe('langue 0.8.2 : traductions typées comme en 0.8.0 (Teinte)', () => {
+  it('fonction à objet typé côté référence : une traduction Record<Cle, string | ((p: any) => string)> compile', () => {
+    const fr = { jouer: (p: { n: number }) => `Jouer ${p.n}`, titre: 'Teinte', etape: (n: number, t: number) => `${n}/${t}` };
+    type Cle = keyof typeof fr;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const en: Record<Exclude<Cle, 'etape'>, string | ((p: any) => string)> & { etape: (n: number, t: number) => string } = {
+      jouer: (p: { n: number }) => `Play ${p.n}`, titre: 'Teinte', etape: (n, t) => `${n} of ${t}`,
+    };
+    const i = cl082({ langues: ['fr', 'en'], reference: 'fr', textes: fr, traductions: { en }, navigateur: ['en'], document: null });
+    expect(i.t('jouer', { n: 3 })).toBe('Play 3');
+    expect(i.texte('etape')(1, 2)).toBe('1 of 2');
+  });
+});
