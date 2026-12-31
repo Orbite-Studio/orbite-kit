@@ -17,6 +17,10 @@ describe('blocsAdmob', () => {
     expect(blocsAdmob({ recompense: VRAI }, { MODE: 'pubtest', VITE_ADMOB_RECOMPENSE: VRAI })).toMatchObject({ recompense: ADMOB_TEST.recompense, test: true });
     expect(blocsAdmob({ recompense: VRAI }, { MODE: 'development', VITE_ADMOB_RECOMPENSE: VRAI }).test).toBe(false);
     expect(blocsAdmob({ recompense: 'faux' }, { MODE: 'production' })).toMatchObject({ recompense: ADMOB_TEST.recompense, test: true });
+    const android = { modesProduction: ['production', 'android'] };
+    expect(blocsAdmob({ recompense: VRAI }, { MODE: 'android', PROD: true }, android)).toMatchObject({ recompense: VRAI, test: false });
+    expect(blocsAdmob({ recompense: VRAI }, { MODE: 'android-test', PROD: true }, android)).toMatchObject({ recompense: ADMOB_TEST.recompense, test: true });
+    expect(blocsAdmob({ recompense: VRAI }, { MODE: 'android', PROD: true })).toMatchObject({ test: true });
   });
 });
 

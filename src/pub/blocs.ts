@@ -29,14 +29,15 @@ const BLOC = /^ca-app-pub-\d{16}\/\d{10}$/;
 
 /**
  * Blocs d'annonces pour ce build. Build d'essai : toujours les blocs de test, même si VITE_ADMOB_* sont réglées.
- * Production (`MODE === 'production'`) : les vrais blocs, que VITE_ADMOB_INTERSTITIEL / VITE_ADMOB_RECOMPENSE
+ * Production (`MODE` dans `modesProduction`, ['production'] par défaut ; Orbitum : ['production', 'android']) : les vrais blocs, que VITE_ADMOB_INTERSTITIEL / VITE_ADMOB_RECOMPENSE
  * remplacent si elles sont réglées ; ailleurs (développement) : les blocs de test, sauf VITE_ADMOB_*. Un identifiant
  * mal formé est remplacé par celui de test. `test` est vrai dès qu'un bloc utile (un vrai bloc donné) est de test.
  */
-export function blocsAdmob(vrais: VraisBlocs, env: Env = {}, o: { modesEssai?: readonly string[] } = {}): BlocsAdmob {
+export function blocsAdmob(vrais: VraisBlocs, env: Env = {}, o: { modesEssai?: readonly string[]; modesProduction?: readonly string[] } = {}): BlocsAdmob {
   const mode = typeof env.MODE === 'string' ? env.MODE : undefined;
   if (buildEssai(mode, o.modesEssai)) return { interstitiel: ADMOB_TEST.interstitiel, recompense: ADMOB_TEST.recompense, test: true };
-  const prod = mode === 'production';
+  // jamais d'après env.PROD : `vite build --mode android-test` est aussi un build de production
+  const prod = !!mode && (o.modesProduction ?? ['production']).includes(mode);
   const choisir = (vrai: string | undefined, variable: unknown, test: string): string => {
     const v = typeof variable === 'string' && variable ? variable : prod ? vrai : undefined;
     return v && BLOC.test(v) ? v : test;

@@ -210,6 +210,9 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
   repli sur la référence).
 - **examen** : une empreinte renvoyée en majuscules est gardée en minuscules (Cogito).
 - **pwa** : `enregistrerServiceWorker({ attendreChargement: false })` enregistre sans attendre load (Frontière).
+- **pub/blocs** : `blocsAdmob(vrais, env, { modesProduction: ['production', 'android'] })` pour un jeu qui construit
+  son appli avec `vite build --mode android` (Orbitum, Survivors). Jamais déduit de `PROD` : un `--mode android-test`
+  garde les blocs de test.
 
 ## 0.7.3 → 0.8.0
 
