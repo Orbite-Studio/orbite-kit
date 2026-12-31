@@ -46,3 +46,20 @@ describe('toast', () => {
     expect(app.querySelector('.msg')!.textContent).toBe('b');
   });
 });
+
+import { creerToast as ct } from '../src/toast';
+describe('toast : nœud et html', () => {
+  it('nœud posé tel quel, html seulement sur demande, classe visible du jeu', () => {
+    const t = ct({ classe: 'toast-g', classeVisible: 'la' });
+    const n = document.createElement('span');
+    n.innerHTML = '<img alt=""> Nouveau';
+    t(n);
+    expect(t.element()!.querySelector('img')).not.toBeNull();
+    expect(t.element()!.classList.contains('la')).toBe(true);
+    t('<b>x</b>');
+    expect(t.element()!.querySelector('b')).toBeNull();
+    const h = ct({ classe: 'toast-h', html: true });
+    h('<img alt=""> Nouveau');
+    expect(h.element()!.querySelector('img')).not.toBeNull();
+  });
+});

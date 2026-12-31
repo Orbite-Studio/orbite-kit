@@ -18,11 +18,16 @@ export interface OptionsToast {
   parent?: HTMLElement | (() => HTMLElement | null);
   /** Fermer d'un toucher. Vrai par défaut. */
   fermerAuToucher?: boolean;
+  /**
+   * Vrai : un texte est posé en HTML (innerHTML), pour des vignettes `<img>` (Guinguelune). Jamais avec un texte du
+   * joueur ou venu du réseau. Faux par défaut (textContent). On peut aussi passer un nœud à toast().
+   */
+  html?: boolean;
 }
 
 export interface Toast {
-  /** Montre `texte` pendant `ms` (remplace le message en cours). */
-  (texte: string, ms?: number): void;
+  /** Montre `contenu` (texte, ou nœud du DOM : image + texte) pendant `ms` (remplace le message en cours). */
+  (contenu: string | Node, ms?: number): void;
   fermer(): void;
   /** L'élément (null avant le premier message, ou sans document). */
   element(): HTMLElement | null;
@@ -62,10 +67,12 @@ export function creerToast(o: OptionsToast = {}): Toast {
     } catch { return null; }
   };
 
-  const toast = ((texte: string, ms?: number) => {
+  const toast = ((contenu: string | Node, ms?: number) => {
     const e = obtenir();
     if (!e) return;
-    e.textContent = texte;
+    if (typeof contenu !== 'string') e.replaceChildren(contenu);
+    else if (o.html) e.innerHTML = contenu;
+    else e.textContent = contenu;
     e.classList.add(visible);
     clearTimeout(minuterie);
     minuterie = setTimeout(fermer, ms ?? duree);

@@ -192,6 +192,14 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
+## 0.8.0 → version suivante (en préparation, pas encore publiée)
+
+- **quotidien, horloge reculée** : un jour antérieur au dernier jour de connexion ne donne plus de cadeau et ne
+  remet pas la série à zéro (état rendu tel quel), comme Guinguelune. Avant, Interligne, Écluse et les autres copies
+  rendaient un cadeau de plus.
+- **toast** : `toast(nœud)` pose un nœud du DOM (vignette + texte) ; option `html: true` pour un texte en HTML
+  (jamais avec un texte du joueur ou du réseau).
+
 ## 0.7.3 → 0.8.0
 
 Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.8.0/orbite-kit-0.8.0.tgz"`.

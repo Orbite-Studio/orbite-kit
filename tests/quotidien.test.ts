@@ -184,3 +184,14 @@ describe('convertisseurs rappelés', () => {
     expect(sb(c as never)).toEqual(c);
   });
 });
+
+import { cadeauDuJour as cdj, connexionDepuisNumero as cdn, jourDeNumero as jdn } from '../src/quotidien';
+describe('horloge reculée (Guinguelune)', () => {
+  it('jour antérieur au dernier : état inchangé, pas de cadeau', () => {
+    const e = cdn({ jour: 20000, serie: 3 });
+    const c = cdj(e, [1, 2, 3, 4, 5, 6, 7], jdn(19998));
+    expect(c.dispo).toBe(false);
+    expect(c.etat).toEqual(e);
+    expect(c.rang).toBe(2);
+  });
+});

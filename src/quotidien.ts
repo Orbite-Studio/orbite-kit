@@ -35,6 +35,8 @@ export const connexionNeuve = (): EtatConnexion => ({ dernierJour: null, rang: 0
  */
 export function connexionDuJour(e: EtatConnexion, aujourdhui: string = jourLocal(), longueur: number = CADEAUX.length): EtatConnexion {
   if (e.dernierJour === aujourdhui) return e;
+  // horloge reculée (jour antérieur au dernier) : rien ne change, pas de cadeau de plus (Guinguelune)
+  if (e.dernierJour !== null && aujourdhui < e.dernierJour) return e;
   const suite = e.dernierJour !== null && lendemain(e.dernierJour, aujourdhui) && e.reclame;
   return { dernierJour: aujourdhui, rang: suite ? (e.rang + 1) % Math.max(1, longueur) : 0, reclame: false };
 }
