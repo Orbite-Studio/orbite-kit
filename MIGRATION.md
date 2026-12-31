@@ -192,6 +192,11 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
+## 0.8.2 → version suivante (en préparation, pas encore publiée)
+
+- **Documentation seulement** : README à jour (tous les modules, version 0.8.2 à installer, options des 0.8.1 et
+  0.8.2) ; `cleLien` de serveur/compte précise qu'une clé vide fait signer avec la clé dérivée du secret.
+
 ## 0.8.1 → 0.8.2
 
 Compatible : rien à changer dans un jeu. Dépendance :

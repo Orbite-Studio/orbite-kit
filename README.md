@@ -1,7 +1,11 @@
 # orbite-kit — les briques communes des jeux Orbite Studio
 
 Un paquet que chaque jeu installe, au lieu de recopier ses fichiers d'un jeu à l'autre. Conception et choix de
-distribution : [CONCEPTION.md](CONCEPTION.md) (validée le 30/12/2026).
+distribution : [CONCEPTION.md](CONCEPTION.md) (validée le 30/12/2026). Passage d'une version à l'autre, jeu par jeu :
+[MIGRATION.md](MIGRATION.md).
+
+**Version actuelle : 0.8.2.** Toutes les versions depuis la 0.8.0 sont compatibles entre elles : un jeu en 0.8.0 ou
+0.8.1 passe directement à la 0.8.2 (la 0.8.1 seule cassait la compilation de certaines traductions typées).
 
 | Module | Depuis | Rôle |
 |---|---|---|
@@ -16,9 +20,28 @@ distribution : [CONCEPTION.md](CONCEPTION.md) (validée le 30/12/2026).
 | `orbite-kit/natif` | 0.3.0 | App Android : demande d'avis Google Play, rappel quotidien (notification locale), retour d'App Link du compte v3 |
 | `orbite-kit/achats` | 0.3.0 | Achats Google Play : catalogue du jeu, vérification serveur, hors ligne, consommables livrés une fois, mode test |
 | `orbite-kit/mesure` | 0.3.0 | Mesure d'audience : sessions, retours J1–J30, acquisition (utm, Google Ads, Install Referrer), refus du joueur |
-| `orbite-kit/pub` | 0.3.0 | La brique pub (ex-`orbite-pub` 0.1.2) : Poki, CrazyGames, GameDistribution, H5, AdMob, règles du studio |
+| `orbite-kit/pub` | 0.3.0 | La brique pub (ex-`orbite-pub` 0.1.2) : Poki, CrazyGames, GameDistribution, H5, AdMob, règles du studio ; sous-modules `pub/regles`, `pub/adaptateurs/admob`, `pub/adaptateurs/simulee` (0.8.0, développement seulement) |
 | `orbite-kit/serveur` | 0.4.0 | **Côté serveur (Node 20+)** : vérification et confirmation des achats Google Play, réponse de `/api/achats/verifier`, CORS de l'application |
 | `orbite-kit/serveur/compte` | 0.6.0 | **Côté serveur** : liaison au compte Orbite gérée par le serveur du jeu (contrat v2) : code, droits, crédits, délier, jeton de lien, passage v3 |
+| `orbite-kit/polyfills` | 0.7.0 | Méthodes récentes (`at`, `findLast`, `replaceAll`…) pour les vieux Chrome et WebView Android ; à importer en premier |
+| `orbite-kit/examen` | 0.8.0 | Code d'accès pour l'examen Google Play |
+| `orbite-kit/cycle` | 0.8.0 | Bouton retour (Capacitor, et TWA par l'historique depuis 0.8.1), passage en arrière-plan |
+| `orbite-kit/langue` | 0.8.0 | Langue, traductions typées, pluriels, nombres et dates |
+| `orbite-kit/son` | 0.8.0 | Socle Web Audio : bus, volumes retenus, déblocage, silence en arrière-plan |
+| `orbite-kit/evenements` | 0.8.0 | Événements saisonniers, calendrier intégré ou distant |
+| `orbite-kit/quotidien` | 0.8.0 | Cadeau du jour, objectifs du jour, défi du jour, série |
+| `orbite-kit/partage` | 0.8.0 | Partage du téléphone, sinon copie ; grilles d'émojis |
+| `orbite-kit/pwa` | 0.8.0 | Service worker et bouton « Installer » |
+| `orbite-kit/reglages` | 0.8.0 | Réglages du joueur typés et validés |
+| `orbite-kit/toast` | 0.8.0 | Petit message passager |
+| `orbite-kit/tuto` | 0.8.0 | Bulles d'aide montrées une fois |
+| `orbite-kit/version` | 0.8.0 | Comparaison de versions, test « version.ts = build.gradle » |
+| `orbite-kit/marque` | 0.8.0 | Fiche d'identité du jeu (marque.json) |
+| `orbite-kit/reseau` | 0.8.0 | fetch avec délai maximal |
+| `orbite-kit/perf` | 0.8.0 | Compteur d'images/s à l'écran |
+| `orbite-kit/pub/blocs` | 0.8.0 | Blocs AdMob du build (vrais ou de test) |
+| `orbite-kit/vite` | 0.8.0 | **Construction** : plugins Vite (marque, sprites, événements, achats simulés) |
+| `android/`, `scripts/android.mjs` | 0.8.0 | **Android** : plugins Java de référence (AchatsPlay, InstallReferrer), règles R8 |
 
 Aucune dépendance d'exécution. Aucun état gardé au niveau des modules : tout vit dans les objets créés par le jeu,
 et le stockage, `fetch` et `location` sont relus à chaque appel. Les tests d'un jeu peuvent donc les remplacer
@@ -28,7 +51,7 @@ et le stockage, `fetch` et `location` sont relus à chaque appel. Les tests d'un
 
 ```json
 "dependencies": {
-  "orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.1.0/orbite-kit-0.1.0.tgz"
+  "orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.8.2/orbite-kit-0.8.2.tgz"
 }
 ```
 
@@ -37,8 +60,8 @@ sont intégrés au build par Vite, donc le Dockerfile ne change pas.
 
 ## Utiliser
 
-Chaque module a d'autres options que celles montrées ici ; celles ajoutées en 0.6.0 et 0.7.0 sont listées dans
-MIGRATION.md (0.5.0 → 0.6.0, points 18 à 20 ; 0.6.0 → 0.7.0) et décrites dans les commentaires du code.
+Chaque module a d'autres options que celles montrées ici. Chaque fichier de `src/` commence par sa documentation
+détaillée, et MIGRATION.md liste, version par version, ce qui a été ajouté et ce qui change pour un jeu.
 
 ### stockage
 
@@ -48,7 +71,8 @@ store.set('tuileau.joueur', id);          // vrai si gardé ; store.plein dit si
 const r = store.json('tuileau.reglages', { son: true });
 ```
 
-`store` a les mêmes méthodes que le `src/stockage.ts` des jeux (`get`, `set`, `remove`, `json`), plus `ecrireJson`.
+`store` a les mêmes méthodes que le `src/stockage.ts` des jeux (`get`, `set`, `remove`, `json`), plus `ecrireJson`
+et `cles(prefixe)` (0.8.2 : clés gardées qui commencent par `prefixe`, [] si le stockage ne sait pas les énumérer).
 Pour adopter le kit, il suffit de remplacer `from './stockage'` par `from 'orbite-kit/stockage'`.
 
 ### compte
@@ -112,9 +136,10 @@ sauvegarde.noterModification('principal');
 compte.surDelie(() => sauvegarde.oublier());      // conseillé pour un nouveau jeu
 ```
 
-Contrat côté site : « Sauvegardes » dans `site/deploy/README-licences.md`. L'API du jeu relaie
-`/api/orbite/sauvegardes`, `/ecrire` et `/supprimer` (pour l'instant, voir `server/orbite.mjs` de Plume & Pixel ; ce
-sera le module `serveur`).
+Contrat côté site : « Sauvegardes » dans `site/deploy/README-licences.md`. En v3, le jeu parle directement au site
+(`transport: compte.sauvegardes`). En v1, l'API du jeu relaie `/api/orbite/sauvegardes`, `/ecrire` et `/supprimer` :
+ce relais reste dans le jeu (`server/` de Plume & Pixel), le kit n'en a pas, car il ne sert plus qu'aux appareils pas
+encore passés en v3.
 
 **Un seul emplacement** (la partie de l'appareil, Teinte) : `emplacementUnique({ lire, ecrire, vide, adopter })`. Un
 appareil fraîchement relié passe alors par `adopter` (reprendre la partie en ligne ou y fusionner la sienne), même si
@@ -277,21 +302,21 @@ Ce que chaque jeu refaisait de son côté. Chaque module est une fabrique sans �
 | Module | Pour | Entrée |
 |---|---|---|
 | `examen` | code d'accès pour l'examen Google Play (POST /api/v1/examen/verifier, seule l'empreinte est gardée, revérifiée au lancement) | `creerCodeAcces({ jeu, secours })` → `essayer`, `verifier`, `actif` |
-| `cycle` | bouton retour Android (pile des fenêtres ouvertes, sinon appli en arrière-plan) et passage en arrière-plan (web et Capacitor, sans doublon) | `ecouterRetour({ charger })`, `surArrierePlan({ quitter, revenir })` |
-| `langue` | langue du téléphone, choix retenu, `?lang=`, textes typés (clé manquante = erreur de compilation), pluriels, nombres et dates | `creerLangue({ langues, reference, textes, traductions })` → `t`, `choisir` |
-| `son` | base Web Audio : contexte paresseux, bus sons et musique, déblocage au premier geste, choix retenus, silence en arrière-plan | `creerSon({ couperEnArrierePlan })` → `sortieSons()`, `sortieMusique()` |
+| `cycle` | bouton retour Android (pile des fenêtres ouvertes, sinon appli en arrière-plan) et passage en arrière-plan (web et Capacitor, sans doublon). TWA et web : `navigateur: true` passe par l'historique (0.8.1) | `ecouterRetour({ charger, navigateur })`, `surArrierePlan({ quitter, revenir })` |
+| `langue` | langue du téléphone, choix retenu, `?lang=`, textes typés (clé manquante = erreur de compilation), pluriels, nombres et dates ; textes à arguments positionnels et listes par `texte(cle)`, repli passager `choisir(l, { retenir: false })` (0.8.1) | `creerLangue({ langues, reference, textes, traductions })` → `t`, `texte`, `choisir` |
+| `son` | base Web Audio : contexte paresseux, bus sons et musique (et bus nommés, `bus: ['ambiance']`, 0.8.1), déblocage au premier geste, choix retenus (ou gardés par le jeu : `etatJeu`), silence en arrière-plan | `creerSon({ couperEnArrierePlan })` → `sortieSons()`, `sortieMusique()`, `sortieBus(nom)` |
 | `evenements` | événements saisonniers : heure de Paris, fêtes (Pâques, fête des mères…), calendrier intégré remplacé par evenements.json du site s'il est valide | `creerEvenements({ integre, url })` → `actifs`, `prochain`, `charger` |
 | `quotidien` | cadeau sur 7 jours, objectifs du jour, défi du jour, série de jours joués ; état simple rangé dans la sauvegarde du jeu | `connexionDuJour`, `objectifsDuJour`, `defiReussi`, `serieJouee` |
 | `partage` | partage du téléphone (texte, lien, image), sinon copie ; grilles d'émojis | `partager({ texte, url, fichier })` → `partage`/`copie`/`annule`/`echec` |
-| `pwa` | service worker (hors appli et hors dev) et bouton « Installer » | `enregistrerServiceWorker({ actif: import.meta.env.PROD })`, `creerInstallation()` |
+| `pwa` | service worker (hors appli et hors dev, après load sauf `attendreChargement: false`) et bouton « Installer » | `enregistrerServiceWorker({ actif: import.meta.env.PROD })`, `creerInstallation()` |
 | `reglages` | réglages du joueur typés, valeurs par défaut, validation | `creerReglages({ cle, defauts })` |
-| `toast` | petit message temporaire (une seule bulle, aria-live), classes `.toast` / `.vu` | `creerToast()` → `toast(texte)` |
-| `tuto` | bulles d'aide montrées une seule fois, bulle placée près d'un élément | `creerTuto({ cle })` → `aMontrer(id)`, `bulle(cible, …)` |
-| `version` | comparer des versions, adresse versionnée (cache des sprites), test « version.ts = build.gradle » | `comparerVersions`, `urlVersionnee`, `ecartVersion` |
+| `toast` | petit message temporaire (une seule bulle, aria-live), classes `.toast` / `.vu` ; texte, nœud du DOM ou HTML (`html: true`) | `creerToast()` → `toast(texte \| nœud)` |
+| `tuto` | bulles d'aide montrées une seule fois, bulle placée près d'un élément, d'un point `{ x, y }` ou d'un DOMRect (objet dessiné dans un canvas) | `creerTuto({ cle })` → `aMontrer(id)`, `bulle(cible, …)` |
+| `version` | comparer des versions, adresse versionnée (cache des sprites), test « version.ts = build.gradle » (x.y.z, x.y ou x) | `comparerVersions`, `urlVersionnee`, `ecartVersion` |
 | `marque` | fiche d'identité du jeu (marque.json : nom, description, site, lien de partage, couleur, profil de pub) | `lireMarque(brut)`, `initiale(nom)` |
 | `reseau` | fetch avec délai maximal (lecture du corps comprise), appel JSON qui ne lève jamais | `fetchAvecDelai`, `jsonAvecDelai` |
 | `perf` | compteur de performances à l'écran (`?fps=1`) | `creerCompteurPerf({ extra })` → `image()`, `afficher()` |
-| `pub/blocs` | blocs AdMob du build : vrais en production, de test en développement et en essai (`pubtest`, `demo`) | `blocsAdmob({ recompense }, import.meta.env)` → option `admob` d'initPub |
+| `pub/blocs` | blocs AdMob du build : vrais en production (`modesProduction`, ['production'] par défaut), de test en développement et en essai (`pubtest`, `demo`) | `blocsAdmob({ recompense }, import.meta.env)` → option `admob` d'initPub |
 
 Chaque fichier commence par sa documentation détaillée, avec les correspondances des copies des jeux.
 
@@ -353,7 +378,9 @@ send(res, 200, d.delie ? { delie: true } : { complet: d.actifs.includes('enlumin
 ```
 
 Mêmes jetons de lien que les copies d'Enluminure et d'Interligne pour le même secret : les appareils déjà reliés
-restent valables. Aucune dépendance (HMAC par WebCrypto).
+restent valables. Un jeu qui signait autrement garde ses jetons avec `cleLien` et `messageLien` (0.8.2 ; Plume &
+Pixel : `messageLien: (c, j) => 'lien|' + c + '|' + j`). Attention : un `cleLien()` vide ne désactive pas les jetons, le
+kit signe alors avec une clé dérivée du secret. Aucune dépendance (HMAC par WebCrypto).
 
 ## Développer
 
