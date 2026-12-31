@@ -192,7 +192,9 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
-## 0.7.3 → version suivante (en préparation, pas encore publiée)
+## 0.7.3 → 0.8.0
+
+Dépendance : `"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.8.0/orbite-kit-0.8.0.tgz"`.
 
 Compatible : douze briques nouvelles (voir le README, « Briques des jeux »), rien d'existant ne change, sauf la régie
 simulée de pub en développement (`?pub=simulee`). Pour chaque jeu, remplacer sa copie locale par la brique :
