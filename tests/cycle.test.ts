@@ -173,3 +173,56 @@ describe('surArrierePlan', () => {
     stop();
   });
 });
+
+describe('ecouterRetour navigateur (TWA : Orbitum)', () => {
+  // faux historique : pile d'entrées, back() émet popstate de façon synchrone
+  function fausseFenetre() {
+    let entrees = 1;
+    const ec = new Set<() => void>();
+    const fen = {
+      quitte: false,
+      get entrees() { return entrees; },
+      history: {
+        pushState: () => { entrees++; },
+        back: () => { if (entrees <= 1) { fen.quitte = true; return; } entrees--; for (const f of [...ec]) f(); },
+      },
+      addEventListener: (_t: string, f: () => void) => { ec.add(f); },
+      removeEventListener: (_t: string, f: () => void) => { ec.delete(f); },
+    };
+    return fen;
+  }
+  it('ferme la couche du dessus, garde la racine si surRacine traite, sinon quitte', () => {
+    const fen = fausseFenetre();
+    const r = ecouterRetour({ charger: () => null as never, disponible: () => false, navigateur: true, fenetre: fen as never });
+    expect(fen.entrees).toBe(2);
+    const fermer = vi.fn();
+    r.empiler(fermer);
+    expect(fen.entrees).toBe(3);
+    fen.history.back();
+    expect(fermer).toHaveBeenCalledTimes(1);
+    expect(r.profondeur).toBe(0);
+    let garder = true;
+    r.surRacine(() => garder);
+    fen.history.back();
+    expect(fen.entrees).toBe(2);
+    expect(fen.quitte).toBe(false);
+    garder = false;
+    fen.history.back();
+    expect(fen.quitte).toBe(true);
+    r.arreter();
+  });
+  it('couche fermée par le jeu : son entrée est retirée sans rien fermer', () => {
+    const fen = fausseFenetre();
+    const r = ecouterRetour({ charger: () => null as never, disponible: () => false, navigateur: true, fenetre: fen as never });
+    const a = vi.fn(); const b = vi.fn();
+    r.empiler(a);
+    const retirerB = r.empiler(b);
+    retirerB();
+    expect(b).not.toHaveBeenCalled();
+    expect(a).not.toHaveBeenCalled();
+    expect(fen.entrees).toBe(3);
+    r.retour();
+    expect(a).toHaveBeenCalledTimes(1);
+    r.arreter();
+  });
+});

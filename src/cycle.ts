@@ -47,6 +47,14 @@ export interface OptionsRetour {
   clavier?: boolean;
   /** Si la WebView a un historique (canGoBack), le retour à la racine revient en arrière dans l'historique. */
   historique?: boolean;
+  /**
+   * Hors appli Capacitor (web, TWA : Orbitum) : le retour passe par l'historique du navigateur. Chaque couche empilée
+   * ajoute une entrée (pushState), le retour d'Android ou du navigateur (popstate) ferme la plus récente ; à la racine,
+   * une entrée gardée permet à surRacine de traiter le retour (sinon le jeu est quitté). Faux par défaut.
+   */
+  navigateur?: boolean;
+  /** Fenêtre (tests) ; par défaut globalThis. */
+  fenetre?: Pick<Window, 'addEventListener' | 'removeEventListener'> & { history: Pick<History, 'pushState' | 'back'> };
 }
 
 export interface Retour {
@@ -65,7 +73,8 @@ export interface Retour {
 
 /**
  * Bouton retour d'Android. Dès qu'une écoute existe, Capacitor ne ferme plus l'app : le kit ferme la dernière couche
- * empilée, sinon demande à surRacine, sinon met l'app en arrière-plan. Sur le web : rien (ou Échap avec `clavier`).
+ * empilée, sinon demande à surRacine, sinon met l'app en arrière-plan. Sur le web : rien (ou Échap avec `clavier`) ;
+ * avec `navigateur`, l'historique du navigateur (TWA comprises).
  */
 export function ecouterRetour(o: OptionsRetour): Retour {
   const pile: { fermer: () => void }[] = [];
@@ -95,6 +104,26 @@ export function ecouterRetour(o: OptionsRetour): Retour {
   };
 
   let clavier: ((e: KeyboardEvent) => void) | null = null;
+  // ——— mode navigateur (web, TWA) : une entrée d'historique par couche, plus une gardée à la racine
+  const fen = o.fenetre ?? (globalThis as unknown as OptionsRetour['fenetre']);
+  const nav = !natif && !!o.navigateur && !!fen?.history;
+  let ignorer = 0;
+  const pousser = () => { try { fen!.history.pushState({ orbiteRetour: true }, ''); } catch { /* */ } };
+  const surPop = () => {
+    if (arrete) return;
+    if (ignorer > 0) { ignorer--; return; }
+    const haut = pile.pop();
+    if (haut) { try { haut.fermer(); } catch { /* */ } return; }
+    let traite = false;
+    try { traite = racine?.() === true; } catch { traite = false; }
+    if (traite) { pousser(); return; }
+    // personne ne garde le joueur : on quitte vraiment (la TWA se ferme, le navigateur revient en arrière)
+    try { fen!.history.back(); } catch { /* */ }
+  };
+  if (nav) {
+    pousser();
+    try { fen!.addEventListener('popstate', surPop); } catch { /* */ }
+  }
   if (natif) {
     void (async () => {
       try {
@@ -104,8 +133,12 @@ export function ecouterRetour(o: OptionsRetour): Retour {
         retirable(() => arrete, ecoutes)(await p.addListener('backButton', (d) => appui(!!d?.canGoBack)));
       } catch { /* plugin absent : comportement par défaut d'Android */ }
     })();
-  } else if (o.clavier && typeof addEventListener === 'function') {
-    clavier = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) appui(false); };
+  }
+  if (!natif && o.clavier && typeof addEventListener === 'function') {
+    clavier = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (nav) { try { fen!.history.back(); } catch { /* */ } } else appui(false);
+    };
     addEventListener('keydown', clavier);
   }
 
@@ -113,20 +146,28 @@ export function ecouterRetour(o: OptionsRetour): Retour {
     empiler(fermer) {
       const couche = { fermer };
       pile.push(couche);
-      return () => { const i = pile.indexOf(couche); if (i >= 0) pile.splice(i, 1); };
+      if (nav) pousser();
+      return () => {
+        const i = pile.indexOf(couche);
+        if (i < 0) return;
+        pile.splice(i, 1);
+        // couche fermée par le jeu lui-même : on retire son entrée d'historique sans rien fermer d'autre
+        if (nav && !arrete) { ignorer++; try { fen!.history.back(); } catch { ignorer--; } }
+      };
     },
     surRacine(f) {
       racine = f;
       return () => { if (racine === f) racine = null; };
     },
     get profondeur() { return pile.length; },
-    retour: () => appui(false),
+    retour: () => { if (nav) { try { fen!.history.back(); } catch { /* */ } } else appui(false); },
     arreter() {
       if (arrete) return;
       arrete = true;
       pile.length = 0;
       racine = null;
       if (clavier) removeEventListener('keydown', clavier);
+      if (nav) { try { fen!.removeEventListener('popstate', surPop); } catch { /* */ } }
       for (const h of ecoutes.splice(0)) void Promise.resolve(h.remove()).catch(() => undefined);
     },
   };

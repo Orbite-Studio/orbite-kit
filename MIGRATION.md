@@ -213,6 +213,10 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 - **pub/blocs** : `blocsAdmob(vrais, env, { modesProduction: ['production', 'android'] })` pour un jeu qui construit
   son appli avec `vite build --mode android` (Orbitum, Survivors). Jamais déduit de `PROD` : un `--mode android-test`
   garde les blocs de test.
+- **cycle, retour en TWA** (Orbitum) : `ecouterRetour({ charger, navigateur: true })` gère le retour par
+  l'historique du navigateur hors Capacitor : une entrée par couche empilée (pushState), popstate ferme la plus récente,
+  une entrée gardée à la racine laisse surRacine traiter le retour (« Quitter ? ») ; sinon la TWA se ferme. Échap
+  (`clavier`) suit le même chemin. Ne pas l'activer dans un jeu qui gère déjà son propre historique (routes, #).
 
 ## 0.7.3 → 0.8.0
 
