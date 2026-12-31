@@ -61,7 +61,7 @@ describe('version et build.gradle', () => {
     expect(versionGradle('versionCode = 7\nversionName = "2.0.0"')).toEqual({ versionName: '2.0.0', versionCode: 7 });
     expect(ecartVersion('1.4.2', gradle)).toBeNull();
     expect(ecartVersion('1.4.3', gradle)).toMatch(/≠/);
-    expect(ecartVersion('1.4', gradle)).toMatch(/mal formée/);
+    expect(ecartVersion('1.4', gradle)).toMatch(/≠/);
     expect(ecartVersion('1.4.2', 'rien')).toMatch(/introuvable/);
   });
 });
@@ -94,5 +94,15 @@ describe('fetchAvecDelai borne la lecture du corps', () => {
     vi.advanceTimersByTime(150);
     await expect(corps).rejects.toThrow();
     vi.useRealTimers();
+  });
+});
+
+describe('ecartVersion x.y (Palissandre)', () => {
+  it('1.6 = 1.6, 1.6 ≠ 1.6.0, 1.6.a refusée', () => {
+    const g = (v: string) => `versionCode 12\n        versionName "${v}"`;
+    expect(ecartVersion('1.6', g('1.6'))).toBeNull();
+    expect(ecartVersion('2', g('2'))).toBeNull();
+    expect(ecartVersion('1.6', g('1.6.0'))).toMatch(/≠/);
+    expect(ecartVersion('1.6.a', g('1.6.a'))).toMatch(/mal formée/);
   });
 });

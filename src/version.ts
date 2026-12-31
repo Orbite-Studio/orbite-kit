@@ -49,7 +49,8 @@ export function versionGradle(texte: string): { versionName: string; versionCode
 export function ecartVersion(versionJeu: string, buildGradle: string): string | null {
   const g = versionGradle(buildGradle);
   if (!g) return 'build.gradle : versionName ou versionCode introuvable';
-  if (!/^\d+\.\d+\.\d+$/.test(versionJeu)) return `version du jeu mal formée : « ${versionJeu} » (attendu x.y.z)`;
+  // x, x.y ou x.y.z (Palissandre : « 1.6 »)
+  if (!/^\d+(\.\d+){0,2}$/.test(versionJeu)) return `version du jeu mal formée : « ${versionJeu} » (attendu x.y.z, x.y ou x)`;
   return comparerVersions(versionJeu, g.versionName) === 0 && versionJeu === g.versionName ? null
     : `version du jeu « ${versionJeu} » ≠ versionName « ${g.versionName} » de build.gradle`;
 }
