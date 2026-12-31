@@ -19,6 +19,11 @@ export interface FenetrePwa {
 export interface OptionsServiceWorker {
   /** Adresse du service worker ('/sw.js'). */
   url?: string;
+  /**
+   * Attendre l'événement load avant d'enregistrer (vrai par défaut : ne pas gêner le chargement). Faux : tout de suite
+   * (Frontière : la copie hors ligne des premières missions démarre dès les premières secondes).
+   */
+  attendreChargement?: boolean;
   portee?: string;
   /**
    * Faux en dev (le jeu passe import.meta.env.PROD, et son domaine s'il veut éviter les portails). Par défaut : vrai
@@ -65,7 +70,7 @@ export async function enregistrerServiceWorker(o: OptionsServiceWorker = {}): Pr
       try { if (o.surMiseAJour) o.surMiseAJour(); else fen?.location?.reload(); } catch { /* */ }
     });
 
-    if (doc && doc.readyState !== 'complete' && fen) {
+    if (o.attendreChargement !== false && doc && doc.readyState !== 'complete' && fen) {
       await new Promise<void>((ok) => fen.addEventListener('load', () => ok(), { once: true }));
     }
     const reg = await sw.register(o.url ?? '/sw.js', { updateViaCache: 'none', ...(o.portee ? { scope: o.portee } : {}) });

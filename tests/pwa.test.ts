@@ -44,6 +44,12 @@ describe('service worker', () => {
     expect(reg.update).toHaveBeenCalledTimes(1);
   });
 
+  it('attendreChargement: false : enregistre tout de suite (Frontière)', async () => {
+    const fen = fausseFenetre(); const { sw, reg } = fauxSw(); const doc = fauxDoc('loading');
+    expect(await enregistrerServiceWorker({ fenetre: fen, navigator: { serviceWorker: sw as unknown as ServiceWorkerContainer }, document: doc, natif: () => false, attendreChargement: false })).toBe(reg);
+    expect(sw.register).toHaveBeenCalled();
+  });
+
   it('mise à jour : rappel du jeu une fois, sinon rechargement ; rien à la première installation', async () => {
     const fen = fausseFenetre(); const doc = fauxDoc();
     const a = fauxSw(true); const surMiseAJour = vi.fn();

@@ -137,8 +137,8 @@ export function creerCodeAcces(o: OptionsCodeAcces) {
       if (rep && repondu) {
         // le site a répondu : il décide (4xx compris, 429 : trop d'essais)
         const e = rep.corps?.empreinte;
-        if (rep.status >= 200 && rep.status < 300 && rep.corps?.ok === true && typeof e === 'string' && HEX.test(e)) {
-          garder(e);
+        if (rep.status >= 200 && rep.status < 300 && rep.corps?.ok === true && typeof e === 'string' && HEX.test(e.toLowerCase())) {
+          garder(e.toLowerCase());
           return 'ok';
         }
         return rep.status === 429 ? 'trop' : 'refuse';

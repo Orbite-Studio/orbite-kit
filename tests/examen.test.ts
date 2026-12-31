@@ -172,3 +172,12 @@ describe('code d\'accès pour l\'examen', () => {
     expect(() => code.oublier()).not.toThrow();
   });
 });
+
+describe('empreinte en majuscules (Cogito)', () => {
+  it('gardée en minuscules', async () => {
+    const fetchMaj: typeof fetch = async () => new Response(JSON.stringify({ ok: true, empreinte: 'AB'.repeat(32) }), { status: 200 });
+    const { code, brut } = monter({ fetch: fetchMaj as never });
+    expect(await code.essayer('ABCD-EFGH-JKLM')).toBe('ok');
+    expect([...brut.m.values()].join()).toContain('ab'.repeat(32));
+  });
+});

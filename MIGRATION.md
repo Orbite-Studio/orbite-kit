@@ -202,7 +202,14 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 - **son, bus nommés et réglages du jeu** (Corsaven) : `bus: ['ambiance']` ajoute un bus activable avec son volume
   (`sortieBus`, `activerBus`, `regler({ ambiance })`) ; `etatJeu: { lire, ecrire }` garde les clés actuelles du jeu
   (un volume par clé en texte, ancienne clé « non » lue comme volume 0 dans `lire`).
-- **reseau** : `fetchAvecDelai` borne maintenant aussi la lecture du corps (`json()`), comme sa doc le disait.
+- **reseau** : `fetchAvecDelai` borne maintenant aussi la lecture du corps (`json()`, `blob()`, `arrayBuffer()`),
+  comme sa doc le disait (Corsaven, Baragouin).
+- **langue** : `texte(cle)` rend le texte avec son type exact (fonction à arguments positionnels typés, liste :
+  Baragouin, `i18n.texte('etapeSur')(n, total)`), et une traduction doit garder les mêmes arguments ;
+  `choisir(l, { retenir: false })` change de langue sans retenir le choix (Cogito : dictionnaire introuvable hors ligne,
+  repli sur la référence).
+- **examen** : une empreinte renvoyée en majuscules est gardée en minuscules (Cogito).
+- **pwa** : `enregistrerServiceWorker({ attendreChargement: false })` enregistre sans attendre load (Frontière).
 
 ## 0.7.3 → 0.8.0
 

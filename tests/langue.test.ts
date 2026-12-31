@@ -161,3 +161,26 @@ describe('relecture 0.8.0', () => {
     expect(cmp073('1.0.1-beta', '1.0.0')).toBe(1);
   });
 });
+
+import { creerLangue as cl082 } from '../src/langue';
+describe('langue 0.8.1 : textes typés (Baragouin), repli sans retenir (Cogito)', () => {
+  const fr = { titre: 'Jeu', etapeSur: (n: number, total: number) => `Étape ${n} sur ${total}`, voixAide: ['un', 'deux'] as readonly string[] };
+  it('texte() garde le type exact ; traduction obligée de suivre les arguments', () => {
+    const en = { titre: 'Game', etapeSur: (n: number, total: number) => `Step ${n} of ${total}`, voixAide: ['one', 'two'] as readonly string[] };
+    const i = cl082({ langues: ['fr', 'en'], reference: 'fr', textes: fr, traductions: { en }, navigateur: ['en'], document: null });
+    expect(i.texte('etapeSur')(2, 5)).toBe('Step 2 of 5');
+    expect(i.texte('voixAide')).toEqual(['one', 'two']);
+    // @ts-expect-error mauvais type d'argument
+    i.texte('etapeSur')('2', 5);
+    // @ts-expect-error traduction sans le bon nombre d'arguments
+    cl082({ langues: ['fr', 'en'], reference: 'fr', textes: fr, traductions: { en: { ...en, etapeSur: (n: number, t: string) => `${n}${t}` } }, document: null });
+  });
+  it('choisir(l, { retenir: false }) ne retient pas', () => {
+    const m = new Map<string, string>([['j.langue', 'en']]);
+    const i = cl082({ langues: ['fr', 'en'], reference: 'fr', textes: fr, partielles: { en: {} }, cle: 'j.langue', stockage: creerStockage(() => fauxStorage(m)), navigateur: [], document: null });
+    expect(i.langue()).toBe('en');
+    i.choisir('fr', { retenir: false });
+    expect(i.langue()).toBe('fr');
+    expect(m.get('j.langue')).toBe('en');
+  });
+});
