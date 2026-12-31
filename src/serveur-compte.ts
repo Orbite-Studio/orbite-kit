@@ -67,7 +67,11 @@ export interface OptionsLiaison {
   nom: string;
   /** Secret du jeu ; par défaut relu à chaque appel dans ORBITE_LICENCES_SECRET. Absent : liaison désactivée. */
   secret?: () => string | undefined;
-  /** Clé des jetons de lien ; par défaut ORBITE_LIEN_SECRET, sinon dérivée du secret. */
+  /**
+   * Clé des jetons de lien ; par défaut ORBITE_LIEN_SECRET, sinon dérivée du secret. Attention : si cleLien() rend ''
+   * ou undefined, le kit signe et vérifie avec la clé dérivée du secret, il ne désactive pas les jetons. Un jeu dont les
+   * jetons déjà remis dépendent d'une clé précise (Plume & Pixel : PLUME_EDITION_CLE) vérifie lui-même qu'elle est réglée.
+   */
   cleLien?: () => string | undefined;
   /**
    * Texte signé dans le jeton de lien ; par défaut `${compte}\n${joueur}`. Pour garder les jetons déjà remis par un jeu
