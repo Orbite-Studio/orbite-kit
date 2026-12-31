@@ -199,6 +199,11 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
   `Record<Cle, string | ((p: any) => string)>` ne compilaient plus (TS2322). Elles compilent de nouveau, comme en 0.8.0.
   Seules les fonctions à arguments positionnels (`(n: number, total: number) => …`) gardent leurs arguments exacts.
   Taper chaque langue `Traduction<typeof fr>` reste conseillé.
+- **serveur/compte** : `creerLiaison({ messageLien: (compte, joueur) => … })` choisit le texte signé dans le jeton de
+  lien, pour garder les jetons déjà remis (Plume & Pixel : `lien|${compte}|${joueur}` avec `cleLien`).
+- **examen** : `essayer()` envoie au site la forme canonique du code (« ABCD-EFGH-JKLM ») quand la saisie en a une.
+- **stockage** : `cles(prefixe)` énumère les clés gardées (Plume & Pixel : parties d'avant l'achat). Facultative
+  dans l'interface Stockage, toujours présente sur creerStockage().
 
 ## 0.8.0 → 0.8.1
 

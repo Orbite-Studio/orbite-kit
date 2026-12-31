@@ -69,6 +69,11 @@ export interface OptionsLiaison {
   secret?: () => string | undefined;
   /** Clé des jetons de lien ; par défaut ORBITE_LIEN_SECRET, sinon dérivée du secret. */
   cleLien?: () => string | undefined;
+  /**
+   * Texte signé dans le jeton de lien ; par défaut `${compte}\n${joueur}`. Pour garder les jetons déjà remis par un jeu
+   * (Plume & Pixel : `lien|${compte}|${joueur}`, avec cleLien: () => env.PLUME_EDITION_CLE).
+   */
+  messageLien?: (compte: string, joueur: string) => string;
   /** Jeton de lien exigé partout ; par défaut ORBITE_LIEN_OBLIGATOIRE=1. Sinon une partie sans jeton est acceptée. */
   lienObligatoire?: () => boolean;
   /** https://orbitestudio.com par défaut (ORBITE_URL). */
@@ -148,7 +153,7 @@ export function creerLiaison(o: OptionsLiaison) {
   /** Jeton de lien de la partie ; '' si la liaison n'a ni secret ni clé (désactivée). */
   async function jetonLien(compte: string, joueur: string): Promise<string> {
     const k = await cleLien();
-    return k ? base64url(await hmac(k, `${compte}\n${joueur}`)) : '';
+    return k ? base64url(await hmac(k, o.messageLien ? o.messageLien(compte, joueur) : `${compte}\n${joueur}`)) : '';
   }
 
   /** Droits reçus du site, nettoyés. */

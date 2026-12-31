@@ -131,7 +131,8 @@ export function creerCodeAcces(o: OptionsCodeAcces) {
       const rep = await appeler(`${base}${rVerifier}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jeu: o.jeu, code: saisie }),
+        // forme canonique (« abcd efgh » → « ABCD-EFGH ») quand la saisie en a une ; sinon telle quelle (Plume & Pixel)
+        body: JSON.stringify({ jeu: o.jeu, code: normaliserCode(saisie) ?? saisie }),
       });
       const repondu = rep && (rep.status >= 300 || typeof rep.corps?.ok === 'boolean');
       if (rep && repondu) {

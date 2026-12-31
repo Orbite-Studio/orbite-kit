@@ -9,6 +9,9 @@ export interface StockageBrut {
   getItem(cle: string): string | null;
   setItem(cle: string, valeur: string): void;
   removeItem(cle: string): void;
+  /** Énumération (localStorage) : facultative. */
+  readonly length?: number;
+  key?(i: number): string | null;
 }
 
 export interface Stockage {
@@ -22,6 +25,11 @@ export interface Stockage {
   ecrireJson(cle: string, valeur: unknown): boolean;
   /** La dernière écriture a échoué faute de place. */
   plein: boolean;
+  /**
+   * Clés gardées qui commencent par `prefixe` (toutes sans) ; [] si le stockage ne sait pas les énumérer. Facultative
+   * (un Stockage fait par un jeu reste valable) : toujours présente sur creerStockage().
+   */
+  cles?(prefixe?: string): string[];
 }
 
 /** QuotaExceededError (code 22 ; 1014 et NS_ERROR_DOM_QUOTA_REACHED sous Firefox). */
@@ -41,6 +49,17 @@ export function creerStockage(source: () => StockageBrut | null | undefined): St
   };
   const s: Stockage = {
     plein: false,
+    cles(prefixe = '') {
+      try {
+        const b = brut();
+        if (!b || typeof b.key !== 'function' || typeof b.length !== 'number') return [];
+        const r: string[] = [];
+        for (let i = 0; i < b.length; i++) { const k = b.key(i); if (k !== null && k.startsWith(prefixe)) r.push(k); }
+        return r;
+      } catch {
+        return [];
+      }
+    },
     get(cle) {
       try {
         return brut()?.getItem(cle) ?? null;
