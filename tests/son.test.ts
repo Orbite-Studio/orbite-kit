@@ -187,3 +187,26 @@ describe('son', () => {
     son.arreter();
   });
 });
+
+describe('son : bus nommés et etatJeu (Corsaven)', () => {
+  it('troisième bus activable, volume retenu, réglages lus et écrits par le jeu', () => {
+    const ecrits: unknown[] = [];
+    const son = creerSon({
+      contexte: () => new FauxContexte() as unknown as AudioContext,
+      bus: ['ambiance'],
+      etatJeu: { lire: () => ({ sons: true, musique: false, volumes: { sons: 0.5, ambiance: 0.25 } }), ecrire: (r) => ecrits.push(r) },
+    });
+    expect(son.musiqueActive()).toBe(false);
+    expect(son.volumes()).toMatchObject({ sons: 0.5, ambiance: 0.25, musique: 1 });
+    const a = son.sortieBus('ambiance') as unknown as FauxGain;
+    expect(a.gain.value).toBe(0.25);
+    expect(son.sortieBus('inconnu')).toBeNull();
+    son.activerBus('ambiance', false);
+    expect(son.sortieBus('ambiance')).toBeNull();
+    expect(a.gain.value).toBe(0);
+    son.regler({ ambiance: 0.8 });
+    expect(ecrits.at(-1)).toMatchObject({ bus: { ambiance: false }, volumes: { ambiance: 0.8 } });
+    expect(son.etat().bus).toEqual({ ambiance: false });
+    son.arreter();
+  });
+});

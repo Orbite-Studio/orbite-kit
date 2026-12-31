@@ -77,3 +77,18 @@ describe('compteur de performances', () => {
     expect(perfDemandee('?fps=0')).toBe(false);
   });
 });
+
+describe('fetchAvecDelai borne la lecture du corps', () => {
+  it('corps qui traîne : abandon au délai', async () => {
+    vi.useFakeTimers();
+    const lentCorps: typeof fetch = async (_u, init) => ({
+      ok: true, status: 200,
+      json: () => new Promise((_ok, non) => init?.signal?.addEventListener('abort', () => non(new DOMException('a', 'AbortError')))),
+    }) as unknown as Response;
+    const r = await fetchAvecDelai('https://x', {}, { delaiMs: 100, fetch: lentCorps });
+    const corps = r.json();
+    vi.advanceTimersByTime(150);
+    await expect(corps).rejects.toThrow();
+    vi.useRealTimers();
+  });
+});

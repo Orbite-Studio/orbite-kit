@@ -12,7 +12,10 @@ export interface OptionsDelai {
 /** Réponse lue : statut HTTP et corps JSON (null s'il est illisible). */
 export interface ReponseJson<T = unknown> { ok: boolean; statut: number; corps: T | null }
 
-/** fetch qui abandonne après `delaiMs` (rejette alors, comme une coupure réseau). Le signal du jeu est respecté aussi. */
+/**
+ * fetch qui abandonne après `delaiMs`, lecture du corps comprise (rejette alors, comme une coupure réseau). Le signal du
+ * jeu est respecté aussi. Sans AbortController (vieux navigateurs), aucun délai.
+ */
 export async function fetchAvecDelai(url: string | URL, init: RequestInit = {}, o: OptionsDelai = {}): Promise<Response> {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const externe = init.signal;
@@ -20,10 +23,13 @@ export async function fetchAvecDelai(url: string | URL, init: RequestInit = {}, 
   if (externe) { if (externe.aborted) ctrl?.abort(); else externe.addEventListener?.('abort', relayer, { once: true }); }
   const t = setTimeout(() => ctrl?.abort(), o.delaiMs ?? 8000);
   try {
+    // la minuterie n'est pas effacée au succès : elle borne aussi la lecture du corps (json(), text()), liée au même
+    // signal ; un abandon après la lecture complète ne fait rien
     return await (o.fetch ?? globalThis.fetch)(url, { ...init, ...(ctrl ? { signal: ctrl.signal } : {}) });
-  } finally {
+  } catch (e) {
     clearTimeout(t);
     externe?.removeEventListener?.('abort', relayer);
+    throw e;
   }
 }
 

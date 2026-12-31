@@ -199,6 +199,10 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
   rendaient un cadeau de plus.
 - **toast** : `toast(nœud)` pose un nœud du DOM (vignette + texte) ; option `html: true` pour un texte en HTML
   (jamais avec un texte du joueur ou du réseau).
+- **son, bus nommés et réglages du jeu** (Corsaven) : `bus: ['ambiance']` ajoute un bus activable avec son volume
+  (`sortieBus`, `activerBus`, `regler({ ambiance })`) ; `etatJeu: { lire, ecrire }` garde les clés actuelles du jeu
+  (un volume par clé en texte, ancienne clé « non » lue comme volume 0 dans `lire`).
+- **reseau** : `fetchAvecDelai` borne maintenant aussi la lecture du corps (`json()`), comme sa doc le disait.
 
 ## 0.7.3 → 0.8.0
 

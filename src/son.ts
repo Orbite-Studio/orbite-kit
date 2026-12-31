@@ -8,11 +8,21 @@
 import { estNatif } from './plateforme.js';
 import { store, type Stockage } from './stockage.js';
 
-/** Volumes (0 à 1) du gain général et des deux bus. */
+/** Volumes (0 à 1) du gain général, des deux bus et des bus nommés du jeu (option `bus` : « ambiance »…). */
 export interface Volumes {
   general: number;
   sons: number;
   musique: number;
+  [bus: string]: number;
+}
+
+/** Réglages retenus, lus et écrits par le jeu lui-même (option `etatJeu`). */
+export interface ReglagesSon {
+  sons: boolean;
+  musique: boolean;
+  /** Bus nommés actifs. */
+  bus: Record<string, boolean>;
+  volumes: Volumes;
 }
 
 /** État transmis aux abonnés. */
@@ -24,6 +34,8 @@ export interface EtatSon {
   /** Un geste du joueur a débloqué l'audio. */
   debloque: boolean;
   volumes: Volumes;
+  /** Bus nommés actifs (option `bus`). */
+  bus: Record<string, boolean>;
 }
 
 /** Ce que le jeu peut brancher sur le graphe à sa création (réverbération, filtre, compresseur…). */
@@ -32,12 +44,14 @@ export interface NoeudsSon {
   general: GainNode;
   sons: GainNode;
   musique: GainNode;
+  /** Bus nommés du jeu (option `bus`), branchés sur le gain général. */
+  bus: Record<string, GainNode>;
 }
 
 export interface OptionsSon {
   stockage?: Stockage;
-  /** Clés des réglages : sons et musique (« oui » / « non »), volumes (JSON). Sans clé, rien n'est retenu. */
-  cles?: { sons?: string; musique?: string; volumes?: string };
+  /** Clés des réglages : sons, musique et bus nommés (« oui » / « non »), volumes (JSON). Sans clé, rien n'est retenu. */
+  cles?: { sons?: string; musique?: string; volumes?: string; bus?: Record<string, string> };
   /** Fabrique du contexte (par défaut new AudioContext, ou webkitAudioContext). */
   contexte?: () => AudioContext;
   /** Page écoutée (visibilitychange, gestes) ; null : aucune écoute. Par défaut document. */
@@ -58,6 +72,19 @@ export interface OptionsSon {
   surCreation?: (n: NoeudsSon) => void;
   /** iPhone (iOS 17+) : jouer même avec le bouton silencieux (navigator.audioSession = 'playback'). */
   ignorerSilencieux?: boolean;
+  /**
+   * Bus de plus que sons et musique (Corsaven : ['ambiance']), chacun activable, avec son volume retenu (clé
+   * cles.bus[nom] en « oui » / « non », volume dans cles.volumes). Pas « general », « sons » ni « musique ».
+   */
+  bus?: readonly string[];
+  /**
+   * Réglages gardés par le jeu lui-même au lieu des clés du kit (Corsaven : un volume par clé en texte « 0.50 »,
+   * ancienne clé « non ») : `lire` au départ (champs absents : valeurs par défaut), `ecrire` après chaque changement.
+   */
+  etatJeu?: {
+    lire(): { sons?: boolean; musique?: boolean; bus?: Record<string, boolean>; volumes?: Partial<Volumes> } | null | undefined;
+    ecrire(r: ReglagesSon): void;
+  };
 }
 
 export interface Son {
@@ -67,13 +94,17 @@ export interface Son {
   sortieSons(): GainNode | null;
   /** Bus de la musique ; null si la musique est désactivée, coupée ou indisponible. */
   sortieMusique(): GainNode | null;
+  /** Bus nommé (option `bus`) ; null s'il est inconnu, désactivé, coupé ou indisponible. */
+  sortieBus(nom: string): GainNode | null;
+  busActif(nom: string): boolean;
+  activerBus(nom: string, v: boolean): void;
   sonsActifs(): boolean;
   musiqueActive(): boolean;
   activerSons(v: boolean): void;
   activerMusique(v: boolean): void;
   /** Volumes en cours. */
   volumes(): Volumes;
-  /** Change un ou plusieurs volumes (bornés entre 0 et 1, retenus si cles.volumes). */
+  /** Change un ou plusieurs volumes, bus nommés compris (bornés entre 0 et 1, retenus si cles.volumes ou etatJeu). */
   regler(v: Partial<Volumes>): void;
   /** Coupe (ou rétablit) tout pour une raison donnée ('pub', 'pause'…) ; le son revient quand plus aucune ne tient. */
   couper(raison: string, oui: boolean): void;
@@ -102,15 +133,27 @@ function fabriqueParDefaut(): AudioContext {
 export function creerSon(o: OptionsSon = {}): Son {
   const ls = o.stockage ?? store;
   const cles = o.cles ?? {};
+  const nomsBus = [...new Set(o.bus ?? [])].filter((b) => b && !['general', 'sons', 'musique'].includes(b));
   const page = o.document === undefined ? (globalThis as { document?: Document }).document ?? null : o.document;
-  const lu = cles.volumes ? ls.json<Partial<Volumes> | null>(cles.volumes, null) : null;
+  let jeu: ReturnType<NonNullable<OptionsSon['etatJeu']>['lire']> = null;
+  if (o.etatJeu) { try { jeu = o.etatJeu.lire(); } catch { jeu = null; } }
+  const lu: Partial<Volumes> | null = o.etatJeu ? (jeu?.volumes ?? null) : cles.volumes ? ls.json<Partial<Volumes> | null>(cles.volumes, null) : null;
   const vol: Volumes = {
     general: borne(lu?.general, borne(o.volumes?.general, 1)),
     sons: borne(lu?.sons, borne(o.volumes?.sons, 1)),
     musique: borne(lu?.musique, borne(o.volumes?.musique, 1)),
   };
-  let sons = cles.sons ? ls.get(cles.sons) !== 'non' : true;
-  let musique = cles.musique ? ls.get(cles.musique) !== 'non' : true;
+  for (const b of nomsBus) vol[b] = borne(lu?.[b], borne(o.volumes?.[b], 1));
+  const actifLu = (cle: string | undefined, j: boolean | undefined) =>
+    o.etatJeu ? j !== false : cle ? ls.get(cle) !== 'non' : true;
+  let sons = actifLu(cles.sons, jeu?.sons);
+  let musique = actifLu(cles.musique, jeu?.musique);
+  const busActifs: Record<string, boolean> = {};
+  for (const b of nomsBus) busActifs[b] = actifLu(cles.bus?.[b], jeu?.bus?.[b]);
+  const retenir = () => {
+    if (!o.etatJeu) return;
+    try { o.etatJeu.ecrire({ sons, musique, bus: { ...busActifs }, volumes: { ...vol } }); } catch { /* */ }
+  };
   let debloque = false;
   let ferme = false;
   let echec = false;
@@ -118,7 +161,7 @@ export function creerSon(o: OptionsSon = {}): Son {
   const abonnes = new Set<(e: EtatSon) => void>();
   let n: NoeudsSon | null = null;
 
-  const etat = (): EtatSon => ({ sons, musique, coupe: raisons.size > 0, debloque, volumes: { ...vol } });
+  const etat = (): EtatSon => ({ sons, musique, coupe: raisons.size > 0, debloque, volumes: { ...vol }, bus: { ...busActifs } });
   const prevenir = () => { const e = etat(); for (const f of [...abonnes]) { try { f(e); } catch { /* */ } } };
 
   const appliquer = () => {
@@ -127,6 +170,7 @@ export function creerSon(o: OptionsSon = {}): Son {
       n.general.gain.value = vol.general;
       n.sons.gain.value = sons ? vol.sons : 0;
       n.musique.gain.value = musique ? vol.musique : 0;
+      for (const b of nomsBus) { const g = n.bus[b]; if (g) g.gain.value = busActifs[b] ? vol[b]! : 0; }
     } catch { /* */ }
   };
 
@@ -139,8 +183,10 @@ export function creerSon(o: OptionsSon = {}): Son {
       const bm = c.createGain();
       bs.connect(general);
       bm.connect(general);
+      const bus: Record<string, GainNode> = {};
+      for (const b of nomsBus) { const g = c.createGain(); g.connect(general); bus[b] = g; }
       general.connect(c.destination);
-      n = { contexte: c, general, sons: bs, musique: bm };
+      n = { contexte: c, general, sons: bs, musique: bm, bus };
       appliquer();
       if (raisons.size) suspendre(c);
       try { o.surCreation?.(n); } catch { /* */ }
@@ -243,24 +289,35 @@ export function creerSon(o: OptionsSon = {}): Son {
     contexte,
     sortieSons: () => (sons && contexte() ? n!.sons : null),
     sortieMusique: () => (musique && contexte() ? n!.musique : null),
+    sortieBus: (nom) => (nomsBus.includes(nom) && busActifs[nom] && contexte() ? n!.bus[nom] ?? null : null),
+    busActif: (nom) => !!busActifs[nom],
+    activerBus(nom, v) {
+      if (!nomsBus.includes(nom)) return;
+      const c = cles.bus?.[nom];
+      if (c && !o.etatJeu) ls.set(c, v ? 'oui' : 'non');
+      if (v === busActifs[nom]) return;
+      busActifs[nom] = v; retenir(); appliquer(); prevenir();
+    },
     sonsActifs: () => sons,
     musiqueActive: () => musique,
     activerSons(v) {
-      if (cles.sons) ls.set(cles.sons, v ? 'oui' : 'non');
+      if (cles.sons && !o.etatJeu) ls.set(cles.sons, v ? 'oui' : 'non');
       if (v === sons) return;
-      sons = v; appliquer(); prevenir();
+      sons = v; retenir(); appliquer(); prevenir();
     },
     activerMusique(v) {
-      if (cles.musique) ls.set(cles.musique, v ? 'oui' : 'non');
+      if (cles.musique && !o.etatJeu) ls.set(cles.musique, v ? 'oui' : 'non');
       if (v === musique) return;
-      musique = v; appliquer(); prevenir();
+      musique = v; retenir(); appliquer(); prevenir();
     },
     volumes: () => ({ ...vol }),
     regler(v) {
       vol.general = borne(v.general, vol.general);
       vol.sons = borne(v.sons, vol.sons);
       vol.musique = borne(v.musique, vol.musique);
-      if (cles.volumes) ls.ecrireJson(cles.volumes, vol);
+      for (const b of nomsBus) vol[b] = borne(v[b], vol[b]!);
+      if (o.etatJeu) retenir();
+      else if (cles.volumes) ls.ecrireJson(cles.volumes, vol);
       appliquer(); prevenir();
     },
     couper,
