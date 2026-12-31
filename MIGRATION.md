@@ -192,7 +192,10 @@ kit ne cache rien lui-même : c'est l'interface du jeu). Le compte et la sauvega
 **6. Nouvelle version Android** (skill `publier-version-android`), puis une phrase sur la fiche Play, par exemple :
 « Sauvegarde en ligne gratuite avec un compte Orbite : retrouvez votre progression sur un nouveau téléphone. »
 
-## 0.8.1 → version suivante (en préparation, pas encore publiée)
+## 0.8.1 → 0.8.2
+
+Compatible : rien à changer dans un jeu. Dépendance :
+`"orbite-kit": "https://github.com/Orbite-Studio/orbite-kit/releases/download/v0.8.2/orbite-kit-0.8.2.tgz"`.
 
 - **langue, régression de la 0.8.1 corrigée** (Teinte) : en 0.8.1, une clé dont le texte de référence est une fonction à
   objet typé (`(p: { n: number }) => …`) exigeait exactement ce type dans chaque traduction ; des langues typées
